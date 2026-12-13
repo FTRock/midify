@@ -9,7 +9,7 @@ import { chart, chartFetch } from '../../src/discover/charts.ts'
 import { recommend, tuning } from '../../src/discover/recommend.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { autofill, homeRecommendations } from '../../src/queue/autofill.ts'
-import { addToQueue, setCursor } from '../../src/queue/service.ts'
+import { addToQueue, setCursor, stateFor } from '../../src/queue/service.ts'
 import { invalidateUser, updateUser, userById } from '../../src/users.ts'
 import { fakeAlbumId, fakeVideoId, netCalls, rssFlaky } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
@@ -396,6 +396,18 @@ describe('자동 재생 (autofill)', () => {
     const off = await updateUser(loop, { settings: { autoplay: false, repeat: 'off' } })
     await addToQueue(off, [3001], 'replace')
     expect((await autofill(off)).added).toBe(0)
+  })
+
+  test('동시에 두 번 불러도 한 번만 붙인다 (기기 둘이 같이 묻거나, 큐 끝과 곡 경계 요청이 겹칠 때)', async () => {
+    const me = await freshUser('auto-race')
+    await addToQueue(me, [1001, 1002], 'replace')
+    const [a, b] = await Promise.all([autofill(me), autofill(me)])
+    const items = (await stateFor(me)).items
+    expect(items).toHaveLength(5)
+    expect(new Set(items.map((i) => i.itunesId)).size).toBe(5)
+    // 늦게 온 쪽도 붙은 뒤의 큐를 받는다
+    expect(a.state.items).toHaveLength(5)
+    expect(b.state.items).toHaveLength(5)
   })
 
   test('같은 큐로 다시 부르면 방금 붙였던 곡은 덜 붙인다 (날마다 같은 곡만 붙지 않게)', async () => {

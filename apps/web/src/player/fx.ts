@@ -76,7 +76,9 @@ export class AudioFx {
   #vol = 1
   #muted = false
   #normKey = ''
-  #normScheduled = ''
+  /** 같은 스트림 경계에 미리 걸어 둔 평준화: 어느 곡 끝에서(from) 다음 어느 곡 게인으로(for). 키 = trackId@start */
+  #normFrom = ''
+  #normFor = ''
 
   /** 디버그·점검용: 마지막 넘김 기록 */
   readonly log: string[] = []
@@ -102,12 +104,17 @@ export class AudioFx {
           if (!this.a.paused) return
           if (this.#phase !== 'idle') this.#abort('A 멈춤')
           this.#clearTimer()
+          // 곡 끝 직전에 멈춤: 걸어 둔 다음 곡 게인이 멈춘 사이 시각이 되어 지금 곡 꼬리에 걸리지 않게 거둔다 (다시 틀면 새로 건다)
+          if (this.#normFrom && this.#normFrom === this.#normKey) {
+            this.#normFrom = this.#normFor = ''
+            this.#resetNormA()
+          }
         },
         this.#phase === 'idle' ? 0 : 300,
       )
     })
     a.addEventListener('seeking', () => {
-      this.#normScheduled = ''
+      this.#normFrom = this.#normFor = ''
       this.#resetNormA()
       this.#moved()
     })
@@ -134,7 +141,7 @@ export class AudioFx {
       createEffect(() => {
         void sound.normalize
         this.#normKey = ''
-        this.#normScheduled = ''
+        this.#normFrom = this.#normFor = ''
         this.#resetNormA()
         this.#applyVolume()
       })
@@ -308,15 +315,18 @@ export class AudioFx {
     }
     if (key !== this.#normKey) {
       this.#normKey = key
-      if (this.#normScheduled !== key) this.#resetNormA()
+      // 앞 곡 끝에서 이 곡 게인을 걸어 뒀으면 그대로 (경계에서 이미 바뀌었다)
+      if (this.#normFor !== key) this.#resetNormA()
     }
     const left = cur.start + cur.duration - this.a.currentTime
-    if (this.#normScheduled === key || this.a.paused || left > 1.5 || left < 0) return
+    // 이 곡 끝은 한 번만 건다 (예전엔 '이 곡 게인을 걸어 뒀나'로 막아서 그렇게 넘어온 곡은 끝에서 걸지 못했다: 경계 하나 건너 하나가 늦었음)
+    if (this.#normFrom === key || this.a.paused || left > 1.5 || left < 0) return
     const next = this.engine.upcoming()
     if (!next?.inStream) return
     const t = this.#ctx.currentTime + left / (this.a.playbackRate || 1)
     this.#normA.gain.setValueAtTime(this.#gainOf(next.item.loudnessDb), t)
-    this.#normScheduled = `${next.item.trackId}@${next.start}`
+    this.#normFrom = key
+    this.#normFor = `${next.item.trackId}@${next.start}`
   }
 
   // ------------------------------------------------------------------ 곡 넘김

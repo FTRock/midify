@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { eq, inArray } from 'drizzle-orm'
 import { app } from '../../src/app.ts'
 import { db } from '../../src/db/client.ts'
-import { assets, jobs, sources } from '../../src/db/schema.ts'
+import { assets, jobs, sources, users } from '../../src/db/schema.ts'
 import { env } from '../../src/env.ts'
 import { trackDir } from '../../src/hls/store.ts'
 import { evictIfNeeded } from '../../src/ingest/evict.ts'
@@ -13,6 +13,7 @@ import { ensureTracks } from '../../src/library/tracks.ts'
 import { addToQueue, setCursor, stateFor } from '../../src/queue/service.ts'
 import { downloads, fakeVideoId, youtubeMissing } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
+import { invalidateUser } from '../../src/users.ts'
 
 const FIXTURE_SEC = 5.02322
 
@@ -162,6 +163,9 @@ describe('인제스트 → HLS → 큐 스트림', () => {
     await addToQueue(u, [6001], 'replace')
     expect(await drain()).toBe(0)
 
+    // 영상 직접 지정은 관리자만 (모두가 같이 듣는 음원을 바꾼다). 일반 사용자는 403 (auth.test.ts '곡 음원 고치기')
+    await db.update(users).set({ isAdmin: true }).where(eq(users.id, u.id))
+    invalidateUser(u)
     const res = await fetch(`${base}/api/tracks/${s.items[0]!.trackId}/source`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', cookie: `midify_dev_user=${encodeURIComponent(u.identity)}` },

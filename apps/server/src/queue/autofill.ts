@@ -9,11 +9,29 @@ import { addToQueue, queueFor, stateFor, type QueueState } from './service.ts'
 /** 남은 곡이 이보다 적으면 자동 재생이 추천곡을 붙인다 */
 const LOW_WATER = 3
 
+type AutofillResult = { added: number; state: QueueState }
+
+/**
+ * 한 사람의 자동 재생은 한 번에 하나: 큐를 읽고 판단하는 사이에 같은 요청이 또 오면(기기 둘, 큐 끝과 곡 경계가 겹침)
+ * 둘 다 '남은 곡이 적다'고 보고 같은 추천을 두 번 붙였다 → 진행 중인 걸 같이 기다린다.
+ * queue/service.ts의 serial로 감싸면 안에서 부르는 addToQueue(serial)가 제 차례를 기다리며 멈추고,
+ * 추천을 고르는 동안(외부 요청) 그 사람의 커서·큐 변경까지 막힌다
+ */
+const inflight = new Map<number, Promise<AutofillResult>>()
+
 /**
  * 자동 재생: 큐 끝에 가까워지면 마지막 곡들을 시드로 추천곡 3개를 이어 붙인다.
  * 클라이언트가 곡 경계마다 부르지만, 서버가 남은 곡 수·설정을 보고 판단하므로 여러 번 불러도 안전.
  */
-export async function autofill(user: User) {
+export function autofill(user: User): Promise<AutofillResult> {
+  const running = inflight.get(user.id)
+  if (running) return running
+  const run = autofillNow(user).finally(() => inflight.delete(user.id))
+  inflight.set(user.id, run)
+  return run
+}
+
+async function autofillNow(user: User): Promise<AutofillResult> {
   const q = await queueFor(user)
   const remaining = q.trackIds.length - 1 - q.cursorIndex
   if (q.trackIds.length === 0 || remaining >= LOW_WATER) return { added: 0, state: await stateFor(user) }

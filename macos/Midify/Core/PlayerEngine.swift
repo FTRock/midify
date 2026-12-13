@@ -821,11 +821,14 @@ final class PlayerEngine {
     private func seekStream(_ t: Double) {
         seek(t)
         tick(t, force: true)
+        updateNowPlaying() // 같은 곡 안에서 옮기면 곡이 안 바뀌어 emitTrack이 안 부른다: 제어 센터 경과 시간을 맞춘다
     }
 
     private func seek(_ t: Double) {
         cancelTransition()
         stopTail()
+        // 크로스페이드로 넘어온 곡엔 커지는 페이드(아이템 시각 기준)가 남아 있다: 앞으로 되돌리면 앞부분이 다시 조용해지므로 거둔다
+        deck.fx.setFade(nil)
         seekTarget = t
         seekDoneAt = nil
         lastTime = -1
@@ -1425,7 +1428,10 @@ final class PlayerEngine {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard !Task.isCancelled, let self, self.tailDeck === d else { return }
+            let finished = d.player.currentTime().seconds >= t
             self.stopTail()
+            // 크로스페이드가 다 끝남: 지금 덱의 커지는 페이드도 거둔다 (다음 넘김을 준비 중이면 그쪽이 페이드를 새로 건다)
+            if finished, self.tphase == .idle { self.deck.fx.setFade(nil) }
         }
     }
 
@@ -1527,11 +1533,12 @@ final class PlayerEngine {
             }
         }
         let starting = startingItem != nil && wantPlay
+        let wasBuffering = buffering
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || starting
         let playing = player.timeControlStatus != .paused || starting
-        if playing != isPlaying {
-            isPlaying = playing
-            updateNowPlaying()
+        if playing != isPlaying || buffering != wasBuffering {
+            if playing != isPlaying { isPlaying = playing }
+            updateNowPlaying() // 버퍼링 중엔 속도 0: 제어 센터 시간이 혼자 흘러가지 않게
         }
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
     }
@@ -1547,7 +1554,7 @@ final class PlayerEngine {
             MPMediaItemPropertyArtist: item.artist,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !buffering ? 1.0 : 0.0,
         ]
         if let album = item.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artwork, artwork.url == item.artworkUrl { info[MPMediaItemPropertyArtwork] = artwork.art }

@@ -114,7 +114,7 @@ final class Updater {
             guard (res as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError.server }
             let info = try JSONDecoder().decode(Info.self, from: data)
             lastChecked = Date()
-            dmgURL = URL(string: info.url, relativeTo: server)?.absoluteURL
+            dmgURL = Self.onServer(URL(string: info.url, relativeTo: server)?.absoluteURL, server) ?? server.appending(path: "api/download/mac")
             guard let build = info.build, build > Self.currentBuild else {
                 phase = .upToDate
                 return
@@ -309,6 +309,13 @@ final class Updater {
 
     private static func replaceSelf(with new: URL) throws {
         _ = try FileManager.default.replaceItemAt(Bundle.main.bundleURL, withItemAt: new, backupItemName: nil, options: [])
+    }
+
+    /// info.url은 서명 밖이다: 앱이 붙은 서버 안의 주소만 쓴다 (다른 곳·다른 스킴이면 nil → 정해진 받기 주소로)
+    private static func onServer(_ url: URL?, _ server: URL) -> URL? {
+        guard let url, url.scheme?.lowercased() == server.scheme?.lowercased(),
+              url.host()?.lowercased() == server.host()?.lowercased(), url.port == server.port else { return nil }
+        return url
     }
 
     /// 스스로 못 바꿀 때: 브라우저로 dmg 받기

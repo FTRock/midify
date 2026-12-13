@@ -11,14 +11,17 @@ export const setEngineHooks = (h: EngineHooks) => {
   hooks = h
 }
 
+/** 엔진엔 이 전달자를 준다 (훅은 나중에 꽂히므로). Required: 훅이 늘었는데 여기서 빠뜨리면 타입 검사가 잡는다 */
+const forward = {
+  trackChanged: (e) => hooks.trackChanged?.(e),
+  progress: (e) => hooks.progress?.(e),
+  queueEnd: () => hooks.queueEnd?.() ?? Promise.resolve(null),
+  unload: (p) => hooks.unload?.(p),
+  stalled: () => hooks.stalled?.(),
+} satisfies Required<EngineHooks>
+
 let instance: PlayerEngine | null = null
-export const engine = () =>
-  (instance ??= new PlayerEngine((patch) => setPlayer(patch), {
-    trackChanged: (e) => hooks.trackChanged?.(e),
-    progress: (e) => hooks.progress?.(e),
-    queueEnd: () => hooks.queueEnd?.() ?? Promise.resolve(null),
-    unload: (p) => hooks.unload?.(p),
-  }))
+export const engine = () => (instance ??= new PlayerEngine((patch) => setPlayer(patch), forward))
 
 /** 소리 처리 (평준화·EQ·크로스페이드·gapless): 엔진의 <audio>에 붙는다 */
 let fxInstance: AudioFx | null = null

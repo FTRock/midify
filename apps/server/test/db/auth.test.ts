@@ -2,9 +2,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { app } from '../../src/app.ts'
 import { generatePassword, resetLoginFailures, setPassword } from '../../src/auth.ts'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '../../src/db/client.ts'
-import { loginLinks, users } from '../../src/db/schema.ts'
+import { jobs, loginLinks, users } from '../../src/db/schema.ts'
 import { env } from '../../src/env.ts'
 import { addToQueue, stateFor } from '../../src/queue/service.ts'
 import { userById } from '../../src/users.ts'
@@ -46,6 +46,7 @@ function client(extra: Record<string, string> = {}) {
   return {
     get: (p: string, h?: Record<string, string>) => call('GET', p, undefined, h),
     post: (p: string, b: unknown = {}) => call('POST', p, b),
+    put: (p: string, b: unknown = {}) => call('PUT', p, b),
     del: (p: string) => call('DELETE', p),
     login: (username: string, password: string) => call('POST', '/api/auth/login', { username, password }),
     get cookie() {
@@ -443,5 +444,36 @@ describe('HLS', () => {
     expect(plRes.headers.get('cache-control')).toStartWith('private')
     const init = String(mine.data).match(/URI="([^"]+)"/)?.[1]
     if (init) expect((await fetch(base + init, { headers: { cookie: owner.cookie } })).headers.get('cache-control')).toStartWith('private')
+  })
+})
+
+describe('곡 음원 고치기', () => {
+  test('영상 직접 지정은 관리자만 (모두가 같이 듣는 음원), 다시 받기는 누구나 하되 받아 둔 곡은 그대로', async () => {
+    const made = await admin.post('/api/admin/users', { username: `fixer-${suffix}` })
+    const friend = client()
+    await friend.login(`fixer-${suffix}`, made.data.password)
+    const u = (await userById(made.data.user.id))!
+    await addToQueue(u, [9001], 'replace')
+    while (await workOnce()) {}
+    const first = (await stateFor(u)).items[0]!
+    expect(first.status).toBe('ready')
+    const path = `/api/tracks/${first.trackId}`
+    const activeJobs = () =>
+      db.select().from(jobs).where(and(eq(jobs.trackId, first.trackId), inArray(jobs.status, ['queued', 'running'])))
+
+    // 받아 둔 곡에 '다시 받기': 그대로 둔다 (다시 받으면 듣고 있는 사람의 스트림이 어긋난다)
+    expect((await friend.post(`${path}/retry`)).status).toBe(200)
+    expect((await stateFor(u)).items[0]).toMatchObject({ status: 'ready', rev: first.rev })
+    expect(await activeJobs()).toHaveLength(0)
+
+    const videoId = 'manualFix01'
+    expect((await client().put(`${path}/source`, { videoId })).status).toBe(401)
+    expect((await friend.put(`${path}/source`, { videoId })).status).toBe(403)
+    expect(await activeJobs()).toHaveLength(0)
+
+    expect((await admin.put(`${path}/source`, { videoId })).status).toBe(200)
+    expect((await stateFor(u)).items[0]!.status).toBe('pending')
+    while (await workOnce()) {}
+    expect((await stateFor(u)).items[0]).toMatchObject({ status: 'ready', rev: first.rev + 1 })
   })
 })

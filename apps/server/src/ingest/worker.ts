@@ -1,5 +1,5 @@
 /**
- * 인제스트 워커: 매칭(없으면) → 오디오 다운로드(youtubei.js) → fMP4 슬라이스(순수 TS) → 원자적 교체.
+ * 인제스트 워커: 매칭(없으면) → 오디오 다운로드(youtubei.js) → fMP4 슬라이스(순수 TS) → 폴더째 바꿔 끼우기.
  * 외부 CLI 없음. 단일 프로세스 가정: 여러 프로세스로 돌리려면 lockedAt 기반 리스 만료 회수가 필요하다.
  */
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
@@ -104,8 +104,24 @@ export async function ingestVideo(videoId: string, trackId: number) {
     const hls = await writeHls(new Uint8Array(await Bun.file(file).arrayBuffer()), out)
 
     await mkdir(tracksDir(), { recursive: true })
-    await rm(trackDir(trackId), { recursive: true, force: true })
-    await rename(out, trackDir(trackId))
+    // 예전 폴더를 tmp로 치우고(rename) 새 폴더를 넣는다: 지우는 동안 곡이 통째로 없던 틈이 rename 두 번 사이로 줄어든다.
+    // rename 한 번으로 맞바꿀 수는 없다. 재생 중인 스트림의 예전 ?r= 주소가 새 조각을 받는 건 이걸로 못 막는다
+    // (그래서 match/refresh.ts는 듣고 있을 수 있는 곡을 미루고, 수동 지정은 관리자만 한다)
+    const dest = trackDir(trackId)
+    const old = join(tmp, 'old')
+    const moved = await rename(dest, old).then(
+      () => true,
+      (e: { code?: string }) => {
+        if (e?.code === 'ENOENT') return false // 처음 받는 곡
+        throw e
+      },
+    )
+    try {
+      await rename(out, dest)
+    } catch (e) {
+      if (moved) await rename(old, dest).catch(() => {}) // 못 넣었으면 예전 것이라도 되돌려 둔다
+      throw e
+    }
     invalidateTrack(trackId)
     return { dl, hls, sizeBytes: await dirSize(trackDir(trackId)) }
   } finally {

@@ -52,7 +52,11 @@ final class IslandController {
         panel.contentView = host
 
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.layout(animated: false) }
+            // 외장 모니터를 꽂거나 덮개를 닫으면 노치 있는 화면이 바뀐다: 크기부터 다시 잰다
+            MainActor.assumeIsolated {
+                self?.measureNotch()
+                self?.layout(animated: false)
+            }
         }
         measureNotch()
         observe()
