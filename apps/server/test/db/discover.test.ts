@@ -4,14 +4,15 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { env } from '../../src/env.ts'
 import { db } from '../../src/db/client.ts'
-import { likes, plays, sources, users, type UserSettings } from '../../src/db/schema.ts'
+import { likes, plays, sources, tracks, users, type UserSettings } from '../../src/db/schema.ts'
 import { chart, chartFetch } from '../../src/discover/charts.ts'
 import { recommend, tuning } from '../../src/discover/recommend.ts'
+import { sameTitle } from '../../src/discover/radio.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { autofill, homeRecommendations } from '../../src/queue/autofill.ts'
 import { addToQueue, setCursor, stateFor } from '../../src/queue/service.ts'
 import { invalidateUser, updateUser, userById } from '../../src/users.ts'
-import { fakeAlbumId, fakeVideoId, netCalls, rssFlaky } from './fake-net.ts'
+import { DEEZER_ARTISTS, DEEZER_RADIO, DEEZER_RELATED, deezerDown, fakeAlbumId, fakeVideoId, netCalls, rssFlaky } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
 
 beforeEach(() => truncate('plays', 'jobs'))
@@ -231,6 +232,154 @@ describe('추천 신호 (내 기록만)', () => {
     const off = await withTuning({ session: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
     expect(off.find((r) => r.itunesId === 7402)?.reason).toBe('flow')
     expect(off.find((r) => r.itunesId === 7403)?.reason).not.toBe('flow')
+  })
+
+  test('장르 관문: 감성 힙합을 듣는 중엔, 예전에 이어 듣던 메탈·락(flow)도 가까운 곡이 다 떨어지기 전엔 안 나온다', async () => {
+    const [seed, moon, iron, garage] = await ensureTracks([7521, 7522, 7523, 7524])
+    const me = await freshUser('genre-gate')
+    // 예전 세션들: 시드 다음에 메탈을 세 번, 락을 두 번, 표기만 다른 힙합(힙합/랩)을 한 번. 메탈 아티스트도 많이 들었다
+    for (let d = 2; d <= 4; d++) {
+      const t0 = ago(d)
+      await play(me.id, seed!, { at: t0 })
+      await play(me.id, iron!, { prev: seed, at: minutes(t0, 4) })
+      if (d <= 3) await play(me.id, garage!, { prev: iron, at: minutes(t0, 8) })
+    }
+    await play(me.id, seed!, { at: ago(5) })
+    await play(me.id, moon!, { prev: seed, at: minutes(ago(5), 4) })
+    for (let i = 0; i < 6; i++) await play(me.id, iron!, { at: ago(6 + i) })
+
+    const far = new Set([7523, 7524])
+    const off = await withTuning({ genreGate: false }, () => recommend(me, { seeds: [seed!], limit: 5 }))
+    expect(off.find((r) => r.itunesId === 7523)?.reason).toBe('flow')
+    expect(off.findIndex((r) => r.itunesId === 7523)).toBeLessThan(off.findIndex((r) => r.itunesId === 7522))
+
+    const on = await recommend(me, { seeds: [seed!], limit: 5 })
+    expect(on.some((r) => far.has(r.itunesId))).toBe(false)
+    expect(on[0]).toMatchObject({ itunesId: 7522, reason: 'flow' })
+
+    // 가까운 후보가 다 떨어지면 먼 곡도 (자동 재생이 멈추는 것보단): 먼 곡은 맨 뒤에만
+    const all = await recommend(me, { seeds: [seed!], limit: 30 })
+    const firstFar = all.findIndex((r) => far.has(r.itunesId))
+    expect(firstFar).toBeGreaterThan(0)
+    expect(all.slice(firstFar).every((r) => far.has(r.itunesId))).toBe(true)
+  })
+
+  test('장르 관문: 장르를 모르는 YouTube 시드는 같은 아티스트의 다른 곡 장르로 본다', async () => {
+    const [, iron] = await ensureTracks([7521, 7523])
+    const [yt] = await db
+      .insert(tracks)
+      .values({ source: 'youtube', videoId: 'ytgenre0001', title: 'Unreleased Verse', artist: 'Soft Rhymes' })
+      .returning({ id: tracks.id })
+    const me = await freshUser('genre-yt')
+    for (let d = 2; d <= 4; d++) {
+      await play(me.id, yt!.id, { at: ago(d) })
+      await play(me.id, iron!, { prev: yt!.id, at: minutes(ago(d), 4) })
+    }
+    const off = await withTuning({ genreGate: false }, () => recommend(me, { seeds: [yt!.id], limit: 5 }))
+    expect(off.find((r) => r.itunesId === 7523)?.reason).toBe('flow')
+    const on = await recommend(me, { seeds: [yt!.id], limit: 5 })
+    expect(on.some((r) => r.itunesId === 7523)).toBe(false)
+  })
+
+  test('장르 관문: 아티스트로도 모르는 YouTube 곡은 내가 앞뒤 30분 안에 함께 들은 곡들의 장르로 본다', async () => {
+    const [seed, iron, garage, heavy] = await ensureTracks([7521, 7523, 7524, 7531])
+    const [riff] = await db
+      .insert(tracks)
+      .values({ source: 'youtube', videoId: 'ytgenre0002', title: 'Night Riff', artist: 'Nobody Knows This Band' })
+      .returning({ id: tracks.id })
+    const me = await freshUser('genre-neighbors')
+    // 이 YouTube 곡은 대개 메탈·락 사이에서 들었다
+    for (let d = 2; d <= 4; d++) {
+      await play(me.id, iron!, { at: ago(d) })
+      await play(me.id, riff!.id, { prev: iron, at: minutes(ago(d), 4) })
+      await play(me.id, d === 3 ? garage! : heavy!, { prev: riff!.id, at: minutes(ago(d), 8) })
+    }
+    // 그런데 힙합 시드 다음에 두 번 이어 들은 적이 있다 (flow)
+    for (const d of [5, 6]) {
+      await play(me.id, seed!, { at: ago(d) })
+      await play(me.id, riff!.id, { prev: seed, at: minutes(ago(d), 4) })
+    }
+    const riffKey = -riff!.id
+    const off = await withTuning({ genreGate: false }, () => recommend(me, { seeds: [seed!], limit: 5 }))
+    expect(off.find((r) => r.itunesId === riffKey)?.reason).toBe('flow')
+    const on = await recommend(me, { seeds: [seed!], limit: 5 })
+    expect(on.some((r) => r.itunesId === riffKey)).toBe(false)
+  })
+
+  test('장르 관문: 먼 후보가 많아도 바닥은 차트의 가까운 곡으로 채운다 (먼 곡만 붙지 않게)', async () => {
+    const heavyIds = Array.from({ length: 12 }, (_, n) => 7531 + n)
+    const [seed, ...heavy] = await ensureTracks([7521, ...heavyIds])
+    const me = await freshUser('genre-floor')
+    // 시드 다음에 메탈·하드 록 12곡을 이어 들은 적이 있다. 가까운 후보는 차트에만 있다 (K-Pop·R&B·Pop)
+    for (const [i, h] of heavy.entries()) {
+      const t0 = ago(2 + i)
+      await play(me.id, seed!, { at: t0 })
+      await play(me.id, h!, { prev: seed, at: minutes(t0, 4) })
+    }
+    const far = new Set(heavyIds)
+    const off = await withTuning({ genreGate: false }, () => recommend(me, { seeds: [seed!], limit: 5 }))
+    expect(off.every((r) => far.has(r.itunesId))).toBe(true)
+    const on = await recommend(me, { seeds: [seed!], limit: 5 })
+    expect(on.length).toBe(5)
+    expect(on.some((r) => far.has(r.itunesId))).toBe(false)
+    expect(on.every((r) => r.reason === 'chart')).toBe(true)
+  })
+
+  test('Deezer 라디오: 시드 아티스트를 듣는 사람들이 함께 듣는 곡을 처음 듣는 곡으로 (DB 곡은 요청 없이, 아니면 iTunes 아티스트 곡에서)', async () => {
+    // 시드는 이 테스트만 쓰는 아티스트로 (Deezer 아티스트 찾기는 못 찾음도 하루 기억한다)
+    const [seed, moon] = await ensureTracks([7550, 7522])
+    const me = await freshUser('radio')
+    // 검색 맨 위는 라디오 없는 중복 프로필 (팬 12명): 이름이 같은 것 중 팬이 많은 쪽을 써야 한다
+    DEEZER_ARTISTS.push(
+      { id: 900_001, name: 'Wave Caller', nb_fan: 12 },
+      { id: 900_002, name: 'Wave Caller', nb_fan: 5_000 },
+      { id: 900_003, name: 'Radio Only', nb_fan: 3_000 },
+    )
+    // 풀은 넓게: 시드 라디오에 없는 곡도 비슷한 아티스트(Radio Only)의 라디오에서 온다
+    DEEZER_RELATED[900_002] = [900_003]
+    DEEZER_RADIO[900_003] = [{ title: 'Second Wind', artist: 'Radio Only' }]
+    DEEZER_RADIO[900_002] = [
+      { title: 'Moon Talk', artist: 'Quiet Bars' }, // DB에 있다
+      { title: 'Fresh Air (feat. Somebody)', artist: 'Radio Only' }, // DB엔 없고 iTunes엔 있다
+      { title: 'Calling Out', artist: 'Wave Caller' }, // 시드 아티스트 본인: 빼야 한다
+      { title: 'Fresh Air (Instrumental)', artist: 'Radio Only' }, // 반주: 원곡과 잇지 않는다
+      { title: 'Nowhere Song', artist: 'Ghost Artist' }, // iTunes에 없다
+    ]
+    try {
+      const recs = await recommend(me, { seeds: [seed!], limit: 10 })
+      expect(recs.find((r) => r.itunesId === 7522)).toMatchObject({ trackId: moon, reason: 'similar' })
+      expect(recs.find((r) => r.itunesId === 7551)).toMatchObject({ reason: 'similar' })
+      expect(recs.filter((r) => r.itunesId === 7551)).toHaveLength(1)
+      // iTunes로 바꾸는 건 한 번에 3곡까지 (무게 순): 비슷한 아티스트 라디오 곡(무게 0.5)은 다음 추천 때
+      expect(recs.some((r) => r.itunesId === 7552)).toBe(false)
+      const again = await recommend(me, { seeds: [seed!], limit: 10 })
+      expect(again.find((r) => r.itunesId === 7552)).toMatchObject({ reason: 'similar' })
+      const off = await withTuning({ radio: false }, () => recommend(me, { seeds: [seed!], limit: 10 }))
+      expect(off.some((r) => [7522, 7551, 7552].includes(r.itunesId))).toBe(false)
+      // Deezer가 죽어도 나머지 재료로 (캐시에 없는 아티스트로: 위에서 물은 아티스트·라디오는 캐시에 있다)
+      const [iron] = await ensureTracks([7523])
+      deezerDown.on = true
+      const calls = netCalls('api.deezer.com')
+      const down = await recommend(me, { seeds: [iron!], limit: 10 })
+      expect(netCalls('api.deezer.com')).toBeGreaterThan(calls)
+      expect(down.length).toBeGreaterThan(0)
+    } finally {
+      deezerDown.on = false
+      DEEZER_ARTISTS.length = 0
+      delete DEEZER_RADIO[900_002]
+      delete DEEZER_RADIO[900_003]
+      delete DEEZER_RELATED[900_002]
+    }
+  })
+
+  test('Deezer 라디오 제목 잇기: feat·prod는 무시, 앞부분이 같으면 같은 곡, 반주·라이브·리믹스는 다른 곡', () => {
+    expect(sameTitle('Fresh Air (feat. Somebody)', 'Fresh Air')).toBe(true)
+    expect(sameTitle('Enough (prod. APRO)', 'Enough')).toBe(true)
+    expect(sameTitle('Square (2017)', 'Square')).toBe(true)
+    expect(sameTitle('Fresh Air (Instrumental)', 'Fresh Air')).toBe(false)
+    expect(sameTitle('Fresh Air - Live', 'Fresh Air')).toBe(false)
+    expect(sameTitle('Air', 'Air Force')).toBe(false)
+    expect(sameTitle('Fresh', null)).toBe(false)
   })
 
   test('넘김: 30초~절반만 듣고 넘긴 곡은 내리고, 넘긴 전이는 flow로 치지 않는다. 다른 사람이 넘긴 건 상관없다', async () => {

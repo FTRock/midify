@@ -95,5 +95,6 @@ export async function homeRecommendations(user: User, limit = 12): Promise<Recom
     .orderBy(desc(likes.createdAt))
     .limit(3)
   const seeds = [...new Set([...recent.map((r) => r.trackId).slice(0, 5), ...liked.map((l) => l.trackId)])]
-  return recommend(user, { seeds, limit })
+  // 홈: 최근 들은 곡·좋아요가 섞인 시드라 장르 관문은 시드 어느 하나와 가까우면 (자동 재생은 지금 흐름 기준)
+  return recommend(user, { seeds, limit, genreFrom: 'all' })
 }

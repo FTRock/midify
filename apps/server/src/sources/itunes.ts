@@ -148,6 +148,44 @@ export function searchSongs(term: string, limit = 30, signal?: AbortSignal): Pro
   })
 }
 
+/** 추천 재료용 곡 검색 결과 (못 찾음 = 빈 목록도 기억) */
+const softSearchCache = new TtlCache<ItunesTrack[]>(24 * 60 * 60_000, 5000)
+
+/** 이미 찾아본 검색어면 그 결과 (빈 목록 = 못 찾음), 아니면 undefined. 추천이 새로 물을 곡 수를 세는 데 쓴다 */
+export const cachedSoftSearch = (term: string) => softSearchCache.get(term.trim().toLowerCase())
+
+/**
+ * 추천 재료용 곡 검색 여러 개 ('아티스트 제목', discover/radio.ts): 검색은 하나씩, 한글 표기는 한 번에 묶어서 (검색어 N개 → 요청 N+1).
+ * 사람 몫을 남기고 뒤로 서며, 붐비거나 실패한 검색어는 결과에서 빠진다 (기억하지 않아 다음에 다시). 결과는 하루 기억
+ */
+export async function searchSongsSoft(terms: string[], limit = 5): Promise<Map<string, ItunesTrack[]>> {
+  const out = new Map<string, ItunesTrack[]>()
+  const ask: string[] = []
+  for (const t of new Set(terms.map((x) => x.trim()).filter(Boolean))) {
+    const hit = cachedSoftSearch(t)
+    if (hit) out.set(t, hit)
+    else ask.push(t)
+  }
+  const raws = await Promise.all(
+    ask.map((term) =>
+      call('search', { term, media: 'music', entity: 'song', country: env.itunesCountry, limit: String(limit) }, BACKGROUND).catch((e) => {
+        console.warn('[itunes] soft search failed:', e instanceof Error ? e.message : e)
+        return null
+      }),
+    ),
+  )
+  const { tracks, localized } = await localize(raws.flatMap((r) => r ?? []), BACKGROUND)
+  const byId = new Map(tracks.map((t) => [t.itunesId, t]))
+  ask.forEach((term, i) => {
+    const r = raws[i]
+    if (!r) return
+    const list = r.map((x) => byId.get(x.trackId)!).filter(Boolean)
+    softSearchCache.set(term.toLowerCase(), list, localized ? undefined : 6 * 60 * 60_000)
+    out.set(term, list)
+  })
+  return out
+}
+
 /** id 목록 조회. 캐시에 없는 것만 한 번에(최대 200개) 묻는다. */
 export async function lookup(ids: number[]): Promise<Map<number, ItunesTrack>> {
   const out = new Map<number, ItunesTrack>()

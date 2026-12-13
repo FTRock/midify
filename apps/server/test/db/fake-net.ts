@@ -84,6 +84,24 @@ export const SONGS: Song[] = [
   ...[2, 3, 4].map((n) => ({ id: 7500 + n, artistId: 38, us: [`Same Again ${n}`, 'Tail Heavy'] as [string, string], album: 'Again Again', genre: 'Folk', ms: 200_000 })),
   { id: 7505, artistId: 39, us: ['Side Road', 'Other Path'], album: 'Side', genre: 'Folk', ms: 200_000 },
   { id: 7511, artistId: 40, us: ['Only One', 'Lonely Seed'], album: 'Only', genre: 'Folk', ms: 200_000 },
+  // 장르 관문: 감성 힙합 시드 · 표기만 다른 힙합(KR 스토어) · 예전에 이어 듣던 메탈·락
+  { id: 7521, artistId: 41, us: ['Late Night Verse', 'Soft Rhymes'], album: 'Late', genre: 'Hip-Hop/Rap', ms: 200_000 },
+  { id: 7522, artistId: 42, us: ['Moon Talk', 'Quiet Bars'], album: 'Moon', genre: '힙합/랩', ms: 200_000 },
+  { id: 7523, artistId: 43, us: ['Iron Storm', 'Steel Choir'], album: 'Iron', genre: 'Metal', ms: 200_000 },
+  { id: 7524, artistId: 44, us: ['Garage Anthem', 'Loud Room'], album: 'Garage', genre: 'Rock', ms: 200_000 },
+  // Deezer 라디오에만 나오는 아티스트 (DB엔 없고 iTunes엔 있다)
+  { id: 7550, artistId: 58, us: ['Calling Out', 'Wave Caller'], album: 'Call', genre: 'Hip-Hop/Rap', ms: 200_000 },
+  { id: 7551, artistId: 57, us: ['Fresh Air', 'Radio Only'], album: 'Air', genre: 'Hip-Hop/Rap', ms: 200_000 },
+  { id: 7552, artistId: 57, us: ['Second Wind', 'Radio Only'], album: 'Air', genre: 'Hip-Hop/Rap', ms: 200_000 },
+  // 장르 관문: 먼 후보가 잔뜩 (차트로 가까운 곡을 채우는지)
+  ...Array.from({ length: 12 }, (_, n) => ({
+    id: 7531 + n,
+    artistId: 45 + n,
+    us: [`Heavy Hour ${n + 1}`, `Amp Band ${n + 1}`] as [string, string],
+    album: `Amp ${n + 1}`,
+    genre: n % 2 ? 'Hard Rock' : 'Metal',
+    ms: 200_000,
+  })),
   // 캐시 정리 테스트 전용 (다른 테스트의 큐·차트·추천에 안 걸리게)
   ...[1, 2, 3, 4, 5].map((n) => ({ id: 7000 + n, artistId: 7, us: [`Track ${n}`, 'Evict Band'] as [string, string], album: 'LRU', genre: 'Indie', ms: 180_000 })),
 ]
@@ -238,6 +256,49 @@ function lrclib(url: URL): Response {
   return json({}, 404)
 }
 
+// ---------------------------------------------------------------- 가짜 Deezer
+
+/** Deezer 아티스트 (검색 결과 순서대로: 맨 위가 라디오 없는 중복 프로필인 경우도 흉내 낸다) */
+export const DEEZER_ARTISTS: { id: number; name: string; nb_fan: number }[] = []
+/** 아티스트 id → 라디오 (곡 이름 · 아티스트 이름, Deezer 표기). 없으면 '데이터 없음'(800) */
+export const DEEZER_RADIO: Record<number, { title: string; artist: string; rank?: number }[]> = {}
+/** 아티스트 id → 비슷한 아티스트 id (Deezer 순서) */
+export const DEEZER_RELATED: Record<number, number[]> = {}
+/** 이 동안 Deezer는 실패한다 (추천이 그 재료만 빼고 계산하는지) */
+export const deezerDown = { on: false }
+
+function deezer(url: URL): Response {
+  if (deezerDown.on) return json({}, 503)
+  const nameKey = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  if (url.pathname === '/search/artist') {
+    const q = nameKey(url.searchParams.get('q') ?? '')
+    const data = DEEZER_ARTISTS.filter((a) => nameKey(a.name).includes(q) || q.includes(nameKey(a.name)))
+    return json({ data: data.slice(0, Number(url.searchParams.get('limit') ?? 25)).map((a) => ({ ...a, type: 'artist' })), total: data.length })
+  }
+  const rel = url.pathname.match(/^\/artist\/(\d+)\/related$/)
+  if (rel) {
+    const ids = (DEEZER_RELATED[Number(rel[1])] ?? []).slice(0, Number(url.searchParams.get('limit') ?? 20))
+    return json({ data: ids.flatMap((id) => DEEZER_ARTISTS.filter((a) => a.id === id).map((a) => ({ ...a, type: 'artist' }))), total: ids.length })
+  }
+  const m = url.pathname.match(/^\/artist\/(\d+)\/radio$/)
+  if (m) {
+    const radio = DEEZER_RADIO[Number(m[1])]
+    if (!radio?.length) return json({ error: { type: 'DataException', message: 'no data', code: 800 } })
+    return json({
+      data: radio.map((t, i) => ({
+        id: Number(m[1]) * 1000 + i,
+        title: t.title,
+        title_short: t.title,
+        duration: 200,
+        rank: t.rank ?? 100_000 - i,
+        artist: { id: 0, name: t.artist },
+        type: 'track',
+      })),
+    })
+  }
+  return json({ error: { type: 'InvalidQueryException', message: 'Unknown path components', code: 600 } })
+}
+
 export function installFakeNet() {
   const real = globalThis.fetch
   const fake = async (input: string | URL | Request, init?: RequestInit) => {
@@ -247,6 +308,7 @@ export function installFakeNet() {
     if (url.host === 'itunes.apple.com') return itunes(url)
     if (url.host === 'rss.marketingtools.apple.com') return rss(url)
     if (url.host === 'lrclib.net') return lrclib(url)
+    if (url.host === 'api.deezer.com') return deezer(url)
     throw new Error(`[fake-net] unexpected request to ${url.host}`)
   }
   globalThis.fetch = Object.assign(fake, { preconnect: real.preconnect }) as typeof fetch

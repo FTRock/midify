@@ -14,6 +14,7 @@ import { asc, eq } from 'drizzle-orm'
 import { db } from '../../src/db/client.ts'
 import { plays, tracks } from '../../src/db/schema.ts'
 import { keyOf } from '../../src/library/tracks.ts'
+import { closeTo, familyOf } from '../../src/discover/genre.ts'
 import { recommend } from '../../src/discover/recommend.ts'
 import type { User } from '../../src/users.ts'
 
@@ -115,6 +116,9 @@ export interface Metrics {
   artists: number
   /** 추천 목록 길이 (평균) */
   len: number
+  /** 자동 재생이 붙이는 앞 3곡 중 장르를 아는 곡 수 · 그중 지금 곡(가장 최근 시드)과 장르 묶음이 먼 곡 수 (discover/genre.ts) */
+  genreJudged: number
+  genreFar: number
 }
 
 export async function evaluate(user: User, hs: Holdout[], limit = 10): Promise<Metrics> {
@@ -128,6 +132,12 @@ export async function evaluate(user: User, hs: Holdout[], limit = 10): Promise<M
   let fresh = 0
   let artistSum = 0
   let lenSum = 0
+  let genreJudged = 0
+  let genreFar = 0
+  // 장르 이탈을 재려고: 곡 키·trackId → 장르 (가상 세계의 곡은 전부 DB에 있다)
+  const genreRows = await db.select({ id: tracks.id, itunesId: tracks.itunesId, genre: tracks.genre }).from(tracks)
+  const genreByKey = new Map(genreRows.map((r) => [keyOf(r), r.genre]))
+  const genreById = new Map(genreRows.map((r) => [r.id, r.genre]))
   for (const h of hs) {
     // 자동 재생처럼: 큐(같은 세션에서 앞서 들은 곡)는 제외하고, 큐 끝 아티스트는 덜
     const recs = await recommend(user, { seeds: h.seeds, exclude: h.exclude, recent: h.exclude.slice(-10), limit, asOf: h.asOf })
@@ -147,6 +157,17 @@ export async function evaluate(user: User, hs: Holdout[], limit = 10): Promise<M
     if (recs.length) fresh += recs.filter((r) => r.trackId === null || !h.known.has(r.trackId)).length / recs.length
     artistSum += new Set(recs.map((r) => r.artist)).size
     lenSum += recs.length
+    // 자동 재생이 붙이는 앞 3곡 중 지금 곡과 분위기가 먼 곡 (감성 힙합 → 메탈). 지금 곡 장르를 모르면 세지 않는다
+    const latest = h.seeds.map((id) => familyOf(genreById.get(id))).find((f) => f !== null)
+    if (latest) {
+      const near = closeTo(latest)
+      for (const r of recs.slice(0, 3)) {
+        const f = familyOf(genreByKey.get(r.itunesId))
+        if (!f) continue
+        genreJudged++
+        if (!near.has(f)) genreFar++
+      }
+    }
   }
   const n = hs.length || 1
   return {
@@ -161,6 +182,8 @@ export async function evaluate(user: User, hs: Holdout[], limit = 10): Promise<M
     newShare: fresh / n,
     artists: artistSum / n,
     len: lenSum / n,
+    genreJudged,
+    genreFar,
   }
 }
 
@@ -191,6 +214,7 @@ export async function compare(cases: { user: User; holdouts: Holdout[] }[], vari
       '처음 듣는 곡': pct(avg('newShare')),
       '아티스트 수': avg('artists').toFixed(1),
       '목록 길이': avg('len').toFixed(1),
+      '장르 이탈 (앞 3곡)': pct(all.reduce((a, m) => a + m.genreFar, 0) / (all.reduce((a, m) => a + m.genreJudged, 0) || 1)),
     }
   }
   return table

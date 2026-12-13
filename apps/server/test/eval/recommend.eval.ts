@@ -12,7 +12,7 @@ import { likes, plays, sources, tracks } from '../../src/db/schema.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { inArray } from 'drizzle-orm'
 import { ensureUser } from '../../src/users.ts'
-import { addSongs, CHARTS, fakeVideoId, RELATED } from '../db/fake-net.ts'
+import { addSongs, CHARTS, DEEZER_ARTISTS, DEEZER_RADIO, DEEZER_RELATED, fakeVideoId, RELATED } from '../db/fake-net.ts'
 import { compare, holdouts, type Variant } from './harness.ts'
 import { buildWorld } from './world.ts'
 import { variants } from './variants.ts'
@@ -26,6 +26,24 @@ test(
     addSongs(world.songs)
     Object.assign(RELATED, world.related)
     CHARTS.kr = world.chart
+    // 가짜 Deezer: 아티스트 라디오 = 비슷한 아티스트들의 곡을 인기 쪽으로 기울여 25곡 (세계의 '함께 듣는' 관계를 옮긴 것이라,
+    // 이 숫자는 라디오가 추천에 제대로 섞이나를 본다. 실제 Deezer 품질은 아니다)
+    const songsOf = new Map<number, typeof world.songs>()
+    for (const s of world.songs) songsOf.set(s.artistId, [...(songsOf.get(s.artistId) ?? []), s])
+    for (const a of world.artists) {
+      DEEZER_ARTISTS.push({ id: a.id, name: a.name, nb_fan: Math.round(a.pop * 10_000) })
+      DEEZER_RELATED[a.id] = a.related
+      let x = a.id
+      const next = () => (x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31
+      DEEZER_RADIO[a.id] = a.related.flatMap((b) => {
+        const list = songsOf.get(b) ?? []
+        const picked = new Set<number>()
+        while (picked.size < Math.min(5, list.length)) picked.add(Math.floor(list.length * next() ** 2))
+        // rank: Deezer처럼 인기 (아티스트 인기 × 곡 인기, 세계가 곡을 고르는 무게와 같은 모양)
+        const bPop = world.artists.find((x) => x.id === b)?.pop ?? 0.1
+        return [...picked].map((k) => ({ title: list[k]!.us[0], artist: list[k]!.us[1], rank: Math.round((1e6 * bPop) / (k + 1) ** 0.9) }))
+      })
+    }
 
     // 곡을 DB에 (가짜 iTunes lookup) + 매칭된 영상 (비슷한 아티스트를 찾는 데 쓴다)
     const ids = world.songs.map((s) => s.id)
@@ -61,7 +79,13 @@ test(
 
     // 캐시 데우기: 처음 보는 아티스트는 추천 한 번에 둘까지만 iTunes에 묻는다. 변형끼리 같은 조건이 되게 한 번 미리 돈다
     // EVAL_SHORT=1: 첫 줄(모두 끔)과 마지막 줄(모두 켬)만 (다른 seed로 빨리 다시 볼 때)
-    const all: Variant[] = Bun.env.EVAL_SHORT ? [variants()[0]!, variants().at(-1)!] : variants()
+    // EVAL_ONLY='모두 끔,모두 - radio,모두 켬': 이름이 그 중 하나인 변형만 (첫 줄은 늘 넣는다: 캐시 데우기)
+    const only = Bun.env.EVAL_ONLY?.split(',').map((x) => x.trim())
+    const all: Variant[] = only
+      ? variants().filter((v, i) => i === 0 || only.includes(v.name.trim()))
+      : Bun.env.EVAL_SHORT
+        ? [variants()[0]!, variants().at(-1)!]
+        : variants()
     all[0]!.apply()
     await compare(cases, [all[0]!])
     console.table(await compare(cases, all))

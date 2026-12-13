@@ -1,5 +1,6 @@
 /**
- * 다음 곡 추천 (키 없음, 외부 추천 API 없이). 다른 사람의 재생 기록은 쓰지 않는다 (친구끼리 쓰는 서비스라 누가 뭘 듣는지 드러나므로).
+ * 다음 곡 추천 (키 없음). 우리 서비스의 다른 사람 재생 기록은 쓰지 않는다 (친구끼리 쓰는 서비스라 누가 뭘 듣는지 드러나므로).
+ * 바깥 추천은 둘: YouTube Music '비슷한 아티스트', Deezer '아티스트 라디오'(그 아티스트를 듣는 사람들이 함께 듣는 곡). 둘 다 아티스트 이름만 보낸다.
  *
  * 후보와 점수 (이유 = 가장 크게 더한 재료):
  *   flow    3 × "이 곡 다음에 내가 이어 들은 곡"(plays.prev_track_id 전이, 넘긴 곡은 빼고)
@@ -7,6 +8,8 @@
  *   similar 1 × "비슷한 아티스트의 인기곡"(YouTube Music '관련 항목' → iTunes, 장르·분위기가 가까운 가수들)
  *             시드 영상이 비어 오면(가사 영상·재업로드로 매칭된 곡) 그 아티스트의 다른 곡에서 받은 목록 → 같은 아티스트의 다른 영상
  *             → 거꾸로(이 아티스트를 비슷하다고 한 아티스트들). 그래도 없으면 0.5 × "내가 들은 같은 장르 곡"
+ *           + 0.35 × "Deezer 라디오에 나온 무게"(최근 시드 셋의 라디오 1 · 그 비슷한 아티스트 라디오 0.3, 2까지) × Deezer 인기 0.6~1
+ *             (discover/radio.ts)
  *           + 0.45 × "내가 즐겨 듣는 곡 중 시드와 장르가 같은 곡"
  *   artist  0.9 × "같은 아티스트의 다른 곡"(iTunes, 인기순에 가까움) + 0.7 × "내가 즐겨 듣는 시드 아티스트 곡"
  *   chart   0.3 × "내 국가 차트"(데이터가 적을 때 바닥을 채움)
@@ -31,6 +34,8 @@ import { nameVariants, relatedArtists } from '../sources/ytmusic.ts'
 import { normalize } from '../match/score.ts'
 import type { User } from '../users.ts'
 import { chart, CHART_COUNTRIES, type ChartCountry } from './charts.ts'
+import { allowedFamilies, type Family, familyOf } from './genre.ts'
+import { type RadioHits, radioSongs } from './radio.ts'
 
 export interface Recommendation extends TrackSummary {
   score: number
@@ -54,6 +59,73 @@ export const tuning = {
   diversity: true,
   /** 최근 발매를 조금 위로 */
   fresh: true,
+  /**
+   * 장르 묶음 관문 (discover/genre.ts): 시드와 장르 묶음이 먼 곡(감성 힙합 → 메탈)은 가까운 후보가 다 떨어졌을 때만.
+   * 내 기록(flow)에서 온 후보도 똑같이 거른다. 표기만 다른 같은 장르('Hip-Hop' · '힙합/랩')는 같은 장르로 치고,
+   * 장르를 모르는 곡(YouTube 곡)은 같은 아티스트의 다른 곡 → 내가 앞뒤 30분 안에 함께 들은 곡들의 장르로 본다
+   */
+  genreGate: true,
+  /**
+   * 내 기록에서 온 점수(전이·세션·즐겨 듣는 곡)에도 지금 흐름(시드) 장르를 곱한다: 같은 묶음 1.15 · 가까운 묶음 0.85 · 먼 묶음 0.6.
+   * 비슷한 아티스트·차트 점수에 붙던 것과 같은 모양. 끄면 기록 점수는 장르를 보지 않는다
+   */
+  context: true,
+  /** Deezer 아티스트 라디오 (discover/radio.ts): 시드 아티스트를 듣는 사람들이 함께 듣는 곡 → similar */
+  radio: true,
+}
+
+/** 장르를 모르는 곡(YouTube 곡 등)의 아티스트 → 같은 아티스트의 다른 곡에 가장 많이 붙은 장르. 소문자 이름으로 (DB만) */
+async function genresByArtist(names: string[]): Promise<Map<string, string>> {
+  const want = [...new Set(names.map(lowerName).filter(Boolean))]
+  if (want.length === 0) return new Map()
+  const rows = await db.execute<{ name: string; genre: string; n: number }>(sql`
+    select name, genre, count(*)::int as n from (
+      select lower(artist) as name, genre from tracks where genre is not null and lower(artist) in ${want}
+      union all
+      select lower(alt_artist) as name, genre from tracks where genre is not null and lower(alt_artist) in ${want}
+    ) x
+    group by name, genre order by n desc`)
+  const out = new Map<string, string>()
+  for (const r of rows) if (!out.has(r.name)) out.set(r.name, r.genre)
+  return out
+}
+const lowerName = (s: string) => s.trim().toLowerCase()
+
+/**
+ * 장르를 모르는 곡(trackId) → 내가 그 곡 앞뒤 30분 안에 함께 들은 곡들에 가장 많이 붙은 장르 묶음의 장르 (DB만).
+ * 표가 둘 이상이고 절반을 넘는 묶음만 (어쩌다 한 번 섞인 곡으로 정하지 않게)
+ */
+async function genresBySession(userId: number, trackIds: number[], before: (col?: SQL) => SQL): Promise<Map<number, string>> {
+  if (trackIds.length === 0) return new Map()
+  const rows = await db.execute<{ track_id: number; genre: string; n: number }>(sql`
+    select p.track_id, t.genre, count(*)::int as n
+    from plays p
+    join plays q on q.user_id = p.user_id and q.track_id <> p.track_id
+      and q.played_at between p.played_at - interval '30 minutes' and p.played_at + interval '30 minutes'
+    join tracks t on t.id = q.track_id and t.genre is not null
+    where p.user_id = ${userId} and p.track_id in ${trackIds} ${before(sql`p.played_at`)} ${before(sql`q.played_at`)}
+    group by p.track_id, t.genre`)
+  const votes = new Map<number, Map<Family, { n: number; genre: string; top: number }>>()
+  for (const r of rows) {
+    const f = familyOf(r.genre)
+    if (!f) continue
+    const byFamily = votes.get(r.track_id) ?? new Map<Family, { n: number; genre: string; top: number }>()
+    const v = byFamily.get(f) ?? { n: 0, genre: r.genre, top: 0 }
+    v.n += r.n
+    if (r.n > v.top) {
+      v.top = r.n
+      v.genre = r.genre
+    }
+    byFamily.set(f, v)
+    votes.set(r.track_id, byFamily)
+  }
+  const out = new Map<number, string>()
+  for (const [trackId, byFamily] of votes) {
+    const total = [...byFamily.values()].reduce((a, v) => a + v.n, 0)
+    const best = [...byFamily.values()].sort((a, b) => b.n - a.n)[0]!
+    if (best.n >= 2 && best.n * 2 > total) out.set(trackId, best.genre)
+  }
+  return out
 }
 
 interface Scored {
@@ -65,7 +137,19 @@ interface Scored {
   artistId: number | null
   genre: string | null
   released: string | null
+  /** score 중 내 기록(addTracks)에서 온 몫: context가 지금 흐름 장르를 곱한다 */
+  hist: number
 }
+
+/**
+ * Deezer 라디오에 나온 무게 1의 점수 (시드 라디오 1 · 비슷한 아티스트 라디오 0.3, 2까지). 비슷한 아티스트 인기곡(1)보다 낮게:
+ * 가상 평가(캐시가 데워진 뒤)에서 0.8·0.5면 그 곡들을 밀어내 새 정답이 7.2% → 3.9%·5.3%, 0.35면 6.6% (처음 듣는 곡은 19.9% → 22.2%)
+ */
+const RADIO_PTS = 0.35
+/** 라디오 곡 점수: 무게 × 풀 안의 Deezer 인기 (가장 인기 1배 ~ 가장 덜 0.6배) */
+const radioPts = (r: { count: number; pop: number }) => RADIO_PTS * Math.min(2, r.count) * (0.6 + 0.4 * r.pop)
+/** Deezer 라디오 곡 중 처음 보는 곡은 추천 한 번에 몇 곡까지 iTunes에서 찾을지 (곡마다 검색 1회 + 한글 표기 한 번에 1회) */
+const NEW_RADIO_TRACKS = 3
 
 /** 비슷한 아티스트 몇 명까지 */
 const SIMILAR_ARTISTS = 4
@@ -230,6 +314,11 @@ export async function recommend(
     avoid?: number[]
     /** 이 시각 전의 내 기록만 본다 (평가 스크립트가 지난 시점을 재현할 때). 기본: 지금 */
     asOf?: Date
+    /**
+     * 장르 관문의 기준 (genre.ts allowedFamilies). latest(기본, 자동 재생): 최근 시드들의 공통 분모 ·
+     * all(홈 화면): 시드 어느 하나와 가까우면 (최근 들은 곡·좋아요가 섞인 시드라)
+     */
+    genreFrom?: 'latest' | 'all'
   },
 ): Promise<Recommendation[]> {
   const seeds = [...new Set(opts.seeds)].slice(0, 5)
@@ -241,13 +330,65 @@ export async function recommend(
   const nowMs = opts.asOf?.getTime() ?? Date.now()
   const seedRows = seeds.length
     ? await db
-        .select({ id: tracks.id, artistId: tracks.artistId, artist: tracks.artist, genre: tracks.genre, videoId: tracks.videoId })
+        .select({
+          id: tracks.id,
+          artistId: tracks.artistId,
+          artist: tracks.artist,
+          altArtist: tracks.altArtist,
+          genre: tracks.genre,
+          videoId: tracks.videoId,
+        })
         .from(tracks)
         .where(inArray(tracks.id, seeds))
     : []
-  const seedGenres = new Set(seedRows.map((r) => r.genre).filter((g): g is string => !!g))
+  // 장르 묶음 (genre.ts): 관문이나 context를 켜면 쓴다
+  const useFamilies = tuning.genreGate || tuning.context
+  /** 장르를 모르는 곡(YouTube 곡 등): 같은 아티스트의 다른 곡 → 내가 앞뒤 30분 안에 함께 들은 곡들. 그래도 모르면 null */
+  const guessGenres = async (items: { trackId: number | null; artist: string }[]): Promise<(string | null)[]> => {
+    const byArtist = await genresByArtist(items.map((i) => i.artist))
+    const out = items.map((i) => byArtist.get(lowerName(i.artist)) ?? null)
+    const left = [...new Set(items.flatMap((i, k) => (!out[k] && i.trackId !== null ? [i.trackId] : [])))]
+    if (left.length) {
+      const bySession = await genresBySession(user.id, left, before)
+      items.forEach((i, k) => {
+        if (!out[k] && i.trackId !== null) out[k] = bySession.get(i.trackId) ?? null
+      })
+    }
+    return out
+  }
+  const seedGenreOf = new Map(seedRows.map((r) => [r.id, r.genre]))
+  if (useFamilies) {
+    const missing = seedRows.filter((r) => !r.genre)
+    if (missing.length) {
+      const guessed = await guessGenres(missing.map((r) => ({ trackId: r.id, artist: r.artist })))
+      missing.forEach((r, i) => seedGenreOf.set(r.id, guessed[i] ?? null))
+    }
+  }
+  const seedGenres = new Set([...seedGenreOf.values()].filter((g): g is string => !!g))
+  /** 시드 장르 묶음 (최근 시드부터) · 지금 흐름과 가까운 묶음 (null = 모름: 거르지도 곱하지도 않음) · 관문 */
+  const seedFamilies = seeds.map((id) => familyOf(seedGenreOf.get(id))).filter((f): f is Family => f !== null)
+  const near = useFamilies ? allowedFamilies(seedFamilies, opts.genreFrom ?? 'latest') : null
+  const allowed = tuning.genreGate ? near : null
+  const seedFamilySet = new Set(seedFamilies)
+  /** 시드와 같은 장르: 이름이 같거나, 묶음을 쓰면 표기만 다른 같은 묶음 ('Hip-Hop/Rap' · '힙합/랩') */
+  const sameGenre = (genre: string | null | undefined) => {
+    if (!genre) return false
+    if (seedGenres.has(genre)) return true
+    if (!useFamilies) return false
+    const f = familyOf(genre)
+    return f !== null && seedFamilySet.has(f)
+  }
+  /** 시드와 장르 묶음이 먼 곡 (감성 힙합 → 메탈). 장르를 모르면 아니다 */
+  const farGenre = (genre: string | null | undefined) => {
+    if (!near) return false
+    const f = familyOf(genre)
+    return f !== null && !near.has(f)
+  }
   /** 시드와 장르가 같으면 조금 위로, 다르면 아래로. 모르면 그대로 */
-  const genreFactor = (genre: string | null | undefined) => (!genre || seedGenres.size === 0 ? 1 : seedGenres.has(genre) ? 1.15 : 0.6)
+  const genreFactor = (genre: string | null | undefined) => (!genre || seedGenres.size === 0 ? 1 : sameGenre(genre) ? 1.15 : 0.6)
+  /** 내 기록에서 온 점수에 곱한다 (context): 같은 묶음 · 가까운 묶음 · 먼 묶음 */
+  const contextFactor = (genre: string | null | undefined) =>
+    !tuning.context || !genre || !near ? 1 : sameGenre(genre) ? 1.15 : farGenre(genre) ? 0.6 : 0.85
   const useTaste = tuning.profile || tuning.skips || tuning.familiar || tuning.mix
   // 취향은 다른 재료와 같이 출발시킨다. 실패하면 취향 없이 (점수에 곱하지 않음)
   const tasteP = useTaste
@@ -258,9 +399,16 @@ export async function recommend(
     : null
 
   const acc = new Map<number, Scored>() // key: 곡 키 (itunesId 칸: YouTube 곡은 음수)
-  const add = (s: TrackSummary, pts: number, reason: Recommendation['reason'], meta: Partial<Pick<Scored, 'artistId' | 'genre' | 'released'>> = {}) => {
-    const cur = acc.get(s.itunesId) ?? { s, score: 0, reason, best: 0, artistId: null, genre: null, released: null }
+  const add = (
+    s: TrackSummary,
+    pts: number,
+    reason: Recommendation['reason'],
+    meta: Partial<Pick<Scored, 'artistId' | 'genre' | 'released'>> = {},
+    fromHistory = false,
+  ) => {
+    const cur = acc.get(s.itunesId) ?? { s, score: 0, reason, best: 0, artistId: null, genre: null, released: null, hist: 0 }
     cur.score += pts
+    if (fromHistory) cur.hist += pts
     if (pts > cur.best) {
       cur.best = pts
       cur.reason = reason
@@ -279,11 +427,13 @@ export async function recommend(
     })
   }
   /** DB 곡(trackId)에 점수를 더한다 */
-  const addTracks = async (list: { trackId: number; pts: number }[], reason: Recommendation['reason']) => {
+  /** DB 곡(trackId)을 더한다. 기본은 내 기록에서 온 점수 (context가 지금 흐름 장르를 곱한다) */
+  const addTracks = async (list: { trackId: number; pts: number }[], reason: Recommendation['reason'], fromHistory = true) => {
+    if (!list.length) return
     const byId = new Map((await summariesByTrackIds(list.map((r) => r.trackId))).map((s) => [s.trackId!, s]))
     for (const r of list) {
       const s = byId.get(r.trackId)
-      if (s) add(s, r.pts, reason)
+      if (s) add(s, r.pts, reason, {}, fromHistory)
     }
   }
 
@@ -291,6 +441,7 @@ export async function recommend(
     const seedArtists = new Set(seedRows.map((r) => r.artistId).filter((a): a is number => !!a))
     // 비슷한 아티스트는 오래 걸릴 수 있어 먼저 출발시키고 그동안 나머지를 계산한다
     const similar = similarArtistSongs(seeds, seedRows, seedArtists)
+    const radio = tuning.radio ? radioOf(seeds, seedRows) : null
 
     // 1) 전이: 시드 다음에 내가 이어 들은 곡 (넘긴 곡은 이어 들은 게 아니다)
     const notSkipped = tuning.skips ? sql`and not ${SKIPPED}` : sql``
@@ -352,20 +503,39 @@ export async function recommend(
         .filter(([, t]) => favOf(t) >= 1 && !(tuning.skips && t.neg > t.pos))
         .sort((a, b) => favOf(b[1]) - favOf(a[1]))
       const sameArtist: { trackId: number; pts: number }[] = []
-      const sameGenre: { trackId: number; pts: number }[] = []
+      const sameGenreFavs: { trackId: number; pts: number }[] = []
       for (const [trackId, t] of favs) {
         const strength = Math.min(1, favOf(t) / 3)
         if ((t.artistId && seedArtists.has(t.artistId)) || seedNames.has(artistKey(null, t.artist))) {
           if (sameArtist.length < 20) sameArtist.push({ trackId, pts: 0.7 * strength })
-        } else if (t.genre && seedGenres.has(t.genre) && sameGenre.length < 30) sameGenre.push({ trackId, pts: 0.45 * strength })
+        } else if (sameGenre(t.genre) && sameGenreFavs.length < 30) sameGenreFavs.push({ trackId, pts: 0.45 * strength })
       }
       await addTracks(sameArtist, 'artist')
-      await addTracks(sameGenre, 'similar')
+      await addTracks(sameGenreFavs, 'similar')
     }
 
     // 3) 비슷한 아티스트: 순위가 높은 아티스트일수록, 그 아티스트의 인기곡일수록
     const { songs: similarSongs, hadNames } = await similar
     for (const [rank, songs] of similarSongs.entries()) await addRanked(songs.slice(0, 6), 1 - rank * 0.08, 'similar', 12)
+
+    // 3'') Deezer 아티스트 라디오: 시드 아티스트를 듣는 사람들이 함께 듣는 곡 (두 시드 라디오에 다 나오면 위로)
+    if (radio) {
+      const r = await radio
+      await addTracks(
+        r.known.map((k) => ({ trackId: k.trackId, pts: radioPts(k) })),
+        'similar',
+        false,
+      )
+      const summaries = await attachKnown(r.found.map((f) => f.track))
+      summaries.forEach((s, i) => {
+        const f = r.found[i]!
+        add(s, radioPts(f) * genreFactor(f.track.genre), 'similar', {
+          artistId: f.track.artistId,
+          genre: f.track.genre,
+          released: f.track.releaseDate,
+        })
+      })
+    }
 
     // 3') 비슷한 아티스트를 어디서도 모르면: 내가 들은 곡 중 시드와 장르가 같은 곡 (시드 아티스트 빼고, 많이 들은 순)
     if (!hadNames && seedGenres.size) {
@@ -380,8 +550,42 @@ export async function recommend(
     }
   }
 
-  // 4) 차트로 바닥 채우기
-  if (acc.size < limit * 2) {
+  // DB에 있는 곡은 아티스트 id·장르를 DB에서 채운다 (전이·차트 후보는 이름만 알고 온다). 그래도 모르는 장르는 짐작한다.
+  // 차트 앞에 한 번 (관문: 가까운 후보가 모자랄 때만 차트로 채우려고) · 뒤에 한 번 (차트 후보 + 큐 끝 곡들의 아티스트)
+  const queueTail = (opts.recent ?? []).slice(-10)
+  const meta = new Map<number, { id: number; artistId: number | null; artist: string; genre: string | null }>()
+  const guessed = new Set<number>()
+  const fillMeta = async (extra: number[] = []) => {
+    const need = [...acc.values()].filter((c) => c.s.trackId !== null && (c.artistId === null || c.genre === null)).map((c) => c.s.trackId!)
+    const ids = [...new Set([...need, ...extra])].filter((id) => !meta.has(id))
+    if (ids.length) {
+      const rows = await db
+        .select({ id: tracks.id, artistId: tracks.artistId, artist: tracks.artist, genre: tracks.genre })
+        .from(tracks)
+        .where(inArray(tracks.id, ids))
+      for (const r of rows) meta.set(r.id, r)
+    }
+    for (const c of acc.values()) {
+      const m = c.s.trackId !== null ? meta.get(c.s.trackId) : undefined
+      if (!m) continue
+      c.artistId ??= m.artistId
+      c.genre ??= m.genre
+    }
+    if (!near) return
+    const unknown = [...acc.values()].filter((c) => !c.genre && !guessed.has(c.s.itunesId))
+    if (!unknown.length) return
+    const g = await guessGenres(unknown.map((c) => ({ trackId: c.s.trackId, artist: c.s.artist })))
+    unknown.forEach((c, i) => {
+      guessed.add(c.s.itunesId)
+      c.genre = g[i] ?? null
+    })
+  }
+  /** 관문에 걸리는 후보: 가까운 후보가 다 떨어졌을 때만 */
+  const isFar = (c: Scored) => !!allowed && farGenre(c.genre)
+  if (allowed) await fillMeta()
+
+  // 4) 차트로 바닥 채우기 (관문을 켜면 관문에 걸리는 후보는 세지 않는다)
+  if ([...acc.values()].filter((c) => !isFar(c)).length < limit * 2) {
     const country = (CHART_COUNTRIES as readonly string[]).includes(user.settings.chartCountry)
       ? (user.settings.chartCountry as ChartCountry)
       : 'kr'
@@ -400,22 +604,7 @@ export async function recommend(
     where user_id = ${user.id} and played_at > ${nowSql} - interval '3 hours' ${before()}`)
   for (const r of recent) excluded.add(r.track_id)
 
-  // DB에 있는 곡은 아티스트 id·장르를 DB에서 채운다 (전이·차트 후보는 이름만 알고 온다) + 큐 끝 곡들의 아티스트
-  const queueTail = (opts.recent ?? []).slice(-10)
-  const needMeta = [...acc.values()].filter((c) => c.s.trackId !== null && (c.artistId === null || c.genre === null)).map((c) => c.s.trackId!)
-  const metaRows = needMeta.length || queueTail.length
-    ? await db
-        .select({ id: tracks.id, artistId: tracks.artistId, artist: tracks.artist, genre: tracks.genre })
-        .from(tracks)
-        .where(inArray(tracks.id, [...new Set([...needMeta, ...queueTail])]))
-    : []
-  const meta = new Map(metaRows.map((r) => [r.id, r]))
-  for (const c of acc.values()) {
-    const m = c.s.trackId !== null ? meta.get(c.s.trackId) : undefined
-    if (!m) continue
-    c.artistId ??= m.artistId
-    c.genre ??= m.genre
-  }
+  await fillMeta(queueTail)
 
   // 같은 노래의 다른 발매본(싱글·앨범·리마스터)은 하나로: 제외 목록에 있는 곡의 다른 버전도 뺀다
   const songKey = (t: Pick<TrackSummary, 'title' | 'artist'>) => `${normalize(t.title)}|${normalize(t.artist)}`
@@ -459,14 +648,15 @@ export async function recommend(
    * 이런 곡이 없으면 끼우지 않는다 (아무 곡이나 끼우면 자동 재생 셋째 곡이 엉뚱해진다)
    */
   const goodNew = (c: Scored) => {
-    if (familiar(c) || c.reason === 'chart') return false
-    if (c.genre && seedGenres.size && !seedGenres.has(c.genre)) return false
+    if (familiar(c) || c.reason === 'chart' || isFar(c)) return false
+    if (c.genre && seedGenres.size && !sameGenre(c.genre)) return false
     const t = c.s.trackId !== null ? taste?.track.get(c.s.trackId) : undefined
     return !t || t.neg === 0
   }
 
-  const cands: (Scored & { final: number; who: string })[] = []
-  for (const c of [...acc.values()].map((c) => ({ ...c, final: c.score * factor(c), who: who(c) })).sort((a, b) => b.final - a.final)) {
+  const cands: (Scored & { final: number; who: string; far: boolean })[] = []
+  const scoreOf = (c: Scored) => c.score + c.hist * (contextFactor(c.genre) - 1)
+  for (const c of [...acc.values()].map((c) => ({ ...c, final: scoreOf(c) * factor(c), who: who(c), far: isFar(c) })).sort((a, b) => b.final - a.final)) {
     if (c.s.trackId !== null && excluded.has(c.s.trackId)) continue
     const key = songKey(c.s)
     if (seen.has(key)) continue
@@ -490,11 +680,14 @@ export async function recommend(
     // 앞에서 k곡 중 들어 본 곡은 ⌈k × 비율⌉까지 (부동소수 오차로 한 칸 더 열리지 않게 조금 깎는다)
     const famRoom = familiarCount + 1 <= Math.ceil((out.length + 1) * familiarMax - 1e-9)
     const newLeft = capFamiliar && !famRoom && cands.some((c, i) => !taken.has(i) && (perArtist.get(c.who) ?? 0) < 2 && goodNew(c))
+    // 장르 묶음이 먼 곡은 가까운 후보가 다 떨어졌을 때만 (아무것도 안 붙어 재생이 멈추는 것보단 낫다)
+    const nearLeft = cands.some((c, i) => !c.far && !taken.has(i) && (perArtist.get(c.who) ?? 0) < 2 && (!newLeft || goodNew(c)))
     let best = -1
     let bestScore = -Infinity
     for (const [i, c] of cands.entries()) {
       if (taken.has(i) || (perArtist.get(c.who) ?? 0) >= 2) continue
       if (newLeft && !goodNew(c)) continue
+      if (nearLeft && c.far) continue
       let v = c.final
       if (tuning.diversity) {
         // 장르는 덜지 않는다: 한 번 들을 때 분위기가 이어지는 게 자연스럽다 (시드와 같은 장르를 올리는 것도 그래서)
@@ -518,6 +711,30 @@ export async function recommend(
     out.push({ ...c.s, score: Math.round(c.final * 100) / 100, reason: c.reason })
   }
   return out
+}
+
+/** 최근 시드 셋의 Deezer 아티스트 라디오 + 비슷한 아티스트 라디오 (시간 예산 SIMILAR_BUDGET_MS 안에 온 것만, 실패하면 빈 결과) */
+function radioOf(
+  seeds: number[],
+  seedRows: { id: number; artistId: number | null; artist: string; altArtist: string | null }[],
+): Promise<RadioHits> {
+  const deadline = Date.now() + SIMILAR_BUDGET_MS
+  const inTime = <T>(p: Promise<T>, fallback: T): Promise<T> =>
+    Promise.race([
+      p.catch((e) => {
+        console.warn('[recommend] radio failed:', e instanceof Error ? e.message : e)
+        return fallback
+      }),
+      new Promise<T>((done) => setTimeout(() => done(fallback), Math.max(0, deadline - Date.now()))),
+    ])
+  const recent = seeds
+    .slice(0, 3)
+    .map((id) => seedRows.find((r) => r.id === id))
+    .filter((r) => !!r)
+  return radioSongs(recent, { inTime, newTracks: NEW_RADIO_TRACKS }).catch((e) => {
+    console.warn('[recommend] radio failed:', e instanceof Error ? e.message : e)
+    return { known: [], found: [], total: 0, radios: 0, asked: 0 }
+  })
 }
 
 /**
