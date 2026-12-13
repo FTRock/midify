@@ -5,7 +5,7 @@ import { assets, jobs, sources } from '../../src/db/schema.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { MATCHER_VERSION } from '../../src/match/index.ts'
 import { type RefreshResult, refreshOnce } from '../../src/match/refresh.ts'
-import { downloads, fakeVideoId } from './fake-net.ts'
+import { downloads, EXTRA_VIDEOS, fakeVideoId, unplayable } from './fake-net.ts'
 
 const OLD = MATCHER_VERSION - 1
 const HOURS = 60 * 60_000
@@ -71,5 +71,34 @@ describe('매칭 다시 하기 (매칭 방식 버전이 오르면)', () => {
     // 남은 건 듣는 중인 곡뿐 → 기다림. 6시간 지나면 처리된다
     expect((await refreshOnce()).kind).toBe('waiting')
     expect(await refreshOnce(Date.now() + 7 * HOURS)).toEqual({ kind: 'changed', trackId: recent! })
+  })
+
+  test('더 맞는 영상을 받을 수 없으면(연령 제한 등) 다음으로 맞는 영상, 그것도 없으면 지금 영상 그대로', async () => {
+    const [six, seven] = await ensureTracks([7206, 7207])
+    unplayable.add(fakeVideoId(7206))
+    unplayable.add(fakeVideoId(7207))
+    EXTRA_VIDEOS.set(7206, [{ videoId: 'mvredo00006', title: 'Rematch Band - Redo 6 [Official MV]', channel: 'Rematch Band', durationSec: 180 }])
+    const old = new Date(Date.now() - 7 * HOURS)
+    await db.insert(sources).values(
+      [six!, seven!].map((trackId, i) => ({ trackId, videoId: `wrongvid00${6 + i}`, title: `Redo ${6 + i} (Inst.)`, artists: 'Rematch Band', channel: 'Rematch Band', durationSec: 180, score: 50, matcherVersion: OLD })),
+    )
+    await db.insert(assets).values([six!, seven!].map((trackId) => ({ trackId, status: 'ready' as const, rev: 1, lastAccessAt: old })))
+    downloads.length = 0
+    const results: RefreshResult[] = []
+    for (let i = 0; i < 10; i++) {
+      const r = await refreshOnce()
+      if ('trackId' in r && (r.trackId === six || r.trackId === seven)) results.push(r)
+      if (r.kind === 'idle' || r.kind === 'waiting') break
+    }
+    expect(results).toEqual([
+      { kind: 'changed', trackId: six! },
+      { kind: 'kept', trackId: seven! },
+    ])
+    const byId = new Map((await db.select().from(sources).where(inArray(sources.trackId, [six!, seven!]))).map((s) => [s.trackId, s]))
+    expect(byId.get(six!)).toMatchObject({ videoId: 'mvredo00006', matcherVersion: MATCHER_VERSION })
+    expect(byId.get(seven!)).toMatchObject({ videoId: 'wrongvid007', matcherVersion: MATCHER_VERSION })
+    expect(downloads).toEqual([fakeVideoId(7206), 'mvredo00006', fakeVideoId(7207)])
+    const revs = new Map((await db.select().from(assets).where(inArray(assets.trackId, [six!, seven!]))).map((a) => [a.trackId, a.rev]))
+    expect([revs.get(six!), revs.get(seven!)]).toEqual([2, 1])
   })
 })

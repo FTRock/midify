@@ -8,7 +8,8 @@ import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startLocalPostgres } from '../../src/db/embedded.ts'
-import { downloads, fakeLoudness, fakeRelated, fakeSearchVideos, installFakeNet, LOUDNESS } from './fake-net.ts'
+import { UnplayableError } from '../../src/sources/youtube-song.ts'
+import { downloads, fakeLoudness, fakeRelated, fakeSearchVideos, installFakeNet, LOUDNESS, unplayable } from './fake-net.ts'
 
 /** 받을 때 응답에 실린 값 (채우기용 fakeLoudness와 달리 실패·호출 기록 없음) */
 const LOUDNESS_AT_DOWNLOAD = (videoId: string) => (LOUDNESS.has(videoId) ? LOUDNESS.get(videoId)! : 7.5)
@@ -32,11 +33,13 @@ const youtube = resolve(import.meta.dir, '../../src/sources/youtube.ts')
 mock.module(youtube, () => ({
   VIDEO_ID: /^[A-Za-z0-9_-]{11}$/,
   AUDIO_ITAG: 140,
+  UnplayableError,
   // 추천의 비슷한 아티스트(sources/ytmusic.ts)만 이걸 쓴다. 검색·다운로드는 아래 함수째 가짜
   yt: async () => ({ music: { getRelated: async (videoId: string) => fakeRelated(videoId) } }),
   searchVideos: async (q: string) => fakeSearchVideos(q),
   downloadAudio: async (videoId: string, outFile: string) => {
     downloads.push(videoId)
+    if (unplayable.has(videoId)) throw new UnplayableError(videoId, 'LOGIN_REQUIRED: 성인 인증하려면 로그인하세요')
     await copyFile(FIXTURE, outFile)
     return { client: 'FAKE', bytes: (await stat(outFile)).size, mime: 'audio/mp4; codecs="mp4a.40.2"', title: videoId, author: 'fake', loudnessDb: LOUDNESS_AT_DOWNLOAD(videoId) }
   },

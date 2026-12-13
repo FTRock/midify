@@ -11,7 +11,7 @@ import { Writable } from 'node:stream'
 import vm from 'node:vm'
 import { Innertube, Log, Platform, UniversalCache, YTNodes, type Types } from 'youtubei.js'
 import { env } from '../env.ts'
-import { channelArtist, thumbnailOf, VIDEO_ID, type VideoResult } from './youtube-song.ts'
+import { channelArtist, thumbnailOf, UnplayableError, unplayableReason, VIDEO_ID, type VideoResult } from './youtube-song.ts'
 
 // YouTube 응답 형식이 라이브러리보다 앞서 바뀌면 파서 경고가 로그를 뒤덮는다. 에러만 남긴다.
 Log.setLevel(Log.Level.ERROR)
@@ -25,7 +25,7 @@ Platform.shim.eval = (data: Types.BuildScriptResult, args: Record<string, Types.
   return vm.runInNewContext(`${data.output}\n;${call}`, {}, { timeout: 5000 })
 }
 
-export { VIDEO_ID }
+export { UnplayableError, VIDEO_ID }
 export const AUDIO_ITAG = 140
 
 type Client = NonNullable<Types.InnerTubeClient>
@@ -166,9 +166,17 @@ export async function downloadAudio(videoId: string, outFile: string): Promise<D
   if (!VIDEO_ID.test(videoId)) throw new Error(`invalid video id: ${videoId}`)
   const client = await yt()
   const errors: string[] = []
+  /** 클라이언트마다 '이 영상은 못 받는다'고 한 사유 (연령 제한 등). 모두 그렇다면 영상을 바꿔야 한다 */
+  const unplayable: string[] = []
   for (const c of CLIENTS) {
     try {
       const info = await client.getBasicInfo(videoId, { client: c })
+      const why = unplayableReason(info.playability_status)
+      if (why) {
+        unplayable.push(why)
+        errors.push(`${c}: ${why}`)
+        continue
+      }
       const format = info.chooseFormat({ type: 'audio', itag: AUDIO_ITAG })
       if (!format.mime_type.startsWith('audio/mp4')) throw new Error(`unexpected mime ${format.mime_type}`)
       if (!format.content_length) throw new Error('no content_length')
@@ -187,5 +195,6 @@ export async function downloadAudio(videoId: string, outFile: string): Promise<D
       errors.push(`${c}: ${e instanceof Error ? e.message : e}`)
     }
   }
+  if (unplayable.length === CLIENTS.length) throw new UnplayableError(videoId, unplayable[0]!)
   throw new Error(`all clients failed — ${errors.join(' | ')}`)
 }

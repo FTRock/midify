@@ -11,7 +11,7 @@ import { requeue } from '../../src/ingest/jobs.ts'
 import { claim, workOnce } from '../../src/ingest/worker.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
 import { addToQueue, setCursor, stateFor } from '../../src/queue/service.ts'
-import { downloads, fakeVideoId, youtubeMissing } from './fake-net.ts'
+import { downloads, EXTRA_VIDEOS, fakeVideoId, unplayable, youtubeMissing } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
 import { invalidateUser } from '../../src/users.ts'
 
@@ -179,6 +179,37 @@ describe('인제스트 → HLS → 큐 스트림', () => {
     expect(st.items[0]!.status).toBe('ready')
     expect(st.playableCount).toBe(1)
     youtubeMissing.delete(6001)
+  })
+})
+
+describe('받을 수 없는 영상 (연령 제한 등)', () => {
+  test('고른 영상을 못 받으면 같은 곡의 다음으로 맞는 영상으로 받고, 그 영상으로 기억한다 (재시도 없이 한 번에)', async () => {
+    const u = await freshUser('agegate')
+    unplayable.add(fakeVideoId(6101))
+    EXTRA_VIDEOS.set(6101, [{ videoId: 'mvvideo6101', title: 'Velvet Crew - Midnight Rule [Official MV]', channel: 'Velvet Crew', durationSec: 200 }])
+    downloads.length = 0
+    const s = await addToQueue(u, [6101], 'replace')
+    const trackId = s.items[0]!.trackId
+    await drain()
+    expect((await stateFor(u)).items[0]).toMatchObject({ status: 'ready' })
+    expect(downloads).toEqual([fakeVideoId(6101), 'mvvideo6101'])
+    const [src] = await db.select().from(sources).where(eq(sources.trackId, trackId))
+    expect(src).toMatchObject({ videoId: 'mvvideo6101', channel: 'Velvet Crew', manual: false })
+    expect((await db.select().from(jobs).where(eq(jobs.trackId, trackId))).map((j) => [j.status, j.attempts])).toEqual([['done', 1]])
+  })
+
+  test('대신 받을 영상도 없으면 바로 실패로 남는다 (같은 영상을 세 번 다시 받지 않는다)', async () => {
+    const u = await freshUser('agegate-none')
+    unplayable.add(fakeVideoId(6102))
+    downloads.length = 0
+    const s = await addToQueue(u, [6102], 'replace')
+    await drain()
+    const item = (await stateFor(u)).items[0]!
+    expect(item.status).toBe('failed')
+    expect(item.error).toContain('받을 수 없는 영상')
+    expect(item.error).toContain('수동 지정')
+    expect(downloads).toEqual([fakeVideoId(6102)])
+    expect((await db.select().from(jobs).where(eq(jobs.trackId, s.items[0]!.trackId))).map((j) => [j.status, j.attempts])).toEqual([['failed', 1]])
   })
 })
 

@@ -11,6 +11,29 @@ import { normalize } from '../match/score.ts'
 
 export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 
+/**
+ * 로그인 없이 못 받는 영상인지 (playability_status): 연령 제한(LOGIN_REQUIRED '성인 인증하려면 로그인하세요')·삭제·비공개·지역 제한.
+ * 봇 확인('봇이 아닌지 확인하려면 로그인하세요')도 LOGIN_REQUIRED로 오지만 영상 탓이 아니라 서버가 잠깐 막힌 것이라 아니다 (null).
+ * 받을 수 없으면 그 사유, 받을 수 있으면(또는 판단할 수 없으면) null
+ */
+export function unplayableReason(ps: { status?: string; reason?: string } | null | undefined): string | null {
+  if (!ps?.status || ps.status === 'OK') return null
+  const reason = ps.reason?.trim() ?? ''
+  if (/\bbot\b|봇/i.test(reason)) return null
+  return reason ? `${ps.status}: ${reason}` : ps.status
+}
+
+/** 고른 영상을 어느 클라이언트로도 받을 수 없다 (unplayableReason): 같은 곡의 다른 영상을 골라야 한다 (ingest/worker.ts) */
+export class UnplayableError extends Error {
+  constructor(
+    readonly videoId: string,
+    reason: string,
+  ) {
+    super(`받을 수 없는 영상 (${reason})`)
+    this.name = 'UnplayableError'
+  }
+}
+
 /** 검색 결과 한 건: 매칭 후보 + 썸네일 (YouTube 곡의 아트워크) */
 export interface VideoResult extends Candidate {
   thumbnail?: string | null

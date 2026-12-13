@@ -1,6 +1,6 @@
 /** YouTube 검색 결과 → 곡: 제목 다듬기 · 아티스트 고르기 · 길이로 거르기 · 썸네일 (실제 검색 결과 제목들, 2026-12) */
 import { describe, expect, test } from 'bun:test'
-import { cleanTitle, songOf, thumbnailOf, type VideoResult } from '../../src/sources/youtube-song.ts'
+import { cleanTitle, songOf, thumbnailOf, unplayableReason, type VideoResult } from '../../src/sources/youtube-song.ts'
 
 const video = (title: string, channel: string, durationSec: number | null = 215, videoId = 'v7bnOxV4jAc'): VideoResult => ({
   videoId,
@@ -94,5 +94,18 @@ describe('썸네일', () => {
 
   test('검색 결과에 썸네일이 없으면 영상 id로 만든 기본 썸네일', () => {
     expect(songOf(video('Song', 'A'))!.artworkUrl).toBe('https://i.ytimg.com/vi/v7bnOxV4jAc/mqdefault.jpg')
+  })
+})
+
+describe('받을 수 없는 영상 (playability_status)', () => {
+  test('연령 제한·삭제·재생 불가는 사유를, 봇 확인(서버가 잠깐 막힘)·정상은 null', () => {
+    expect(unplayableReason({ status: 'LOGIN_REQUIRED', reason: '성인 인증하려면 로그인하세요' })).toBe('LOGIN_REQUIRED: 성인 인증하려면 로그인하세요')
+    expect(unplayableReason({ status: 'LOGIN_REQUIRED', reason: '이 동영상은 일부 사용자에게는 부적절할 수 있습니다.' })).toContain('LOGIN_REQUIRED')
+    expect(unplayableReason({ status: 'ERROR', reason: 'This video is unavailable' })).toBe('ERROR: This video is unavailable')
+    expect(unplayableReason({ status: 'UNPLAYABLE' })).toBe('UNPLAYABLE')
+    expect(unplayableReason({ status: 'LOGIN_REQUIRED', reason: '봇이 아닌지 확인하려면 로그인하세요.' })).toBeNull()
+    expect(unplayableReason({ status: 'LOGIN_REQUIRED', reason: "Sign in to confirm you're not a bot" })).toBeNull()
+    expect(unplayableReason({ status: 'OK' })).toBeNull()
+    expect(unplayableReason(undefined)).toBeNull()
   })
 })

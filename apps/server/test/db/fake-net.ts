@@ -43,6 +43,11 @@ export const SONGS: Song[] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: 7100 + n, artistId: 9, us: [`Step ${n}`, 'Jump Crew'] as [string, string], album: 'Jump', genre: 'Dance', ms: 200_000 })),
   // 매칭 다시 하기 테스트 전용
   ...[1, 2, 3, 4, 5].map((n) => ({ id: 7200 + n, artistId: 11, us: [`Redo ${n}`, 'Rematch Band'] as [string, string], album: 'Again', genre: 'Indie', ms: 180_000 })),
+  // 받을 수 없는 영상 (연령 제한 등): 매칭 다시 하기 (refresh.test.ts)
+  ...[6, 7].map((n) => ({ id: 7200 + n, artistId: 11, us: [`Redo ${n}`, 'Rematch Band'] as [string, string], album: 'Again', genre: 'Indie', ms: 180_000 })),
+  // 받을 수 없는 영상 (연령 제한 등): 인제스트 (worker.test.ts)
+  { id: 6101, artistId: 61, us: ['Midnight Rule', 'Velvet Crew'], album: 'Rule', genre: 'Hip-Hop/Rap', ms: 200_000 },
+  { id: 6102, artistId: 61, us: ['Closed Door', 'Velvet Crew'], album: 'Rule', genre: 'Hip-Hop/Rap', ms: 200_000 },
   // 추천: 비슷한 아티스트가 비어 오는 곡 테스트 전용 (영상 관련 항목이 빈 곡 · 거꾸로 찾기 · 같은 장르 내 기록)
   { id: 7301, artistId: 12, us: ['Fresh Start', 'Fresh Girls'], album: 'Fresh', genre: 'K-Pop', ms: 190_000 },
   { id: 7302, artistId: 12, us: ['Fresh Air', 'Fresh Girls'], album: 'Fresh', genre: 'K-Pop', ms: 190_000 },
@@ -254,6 +259,10 @@ export const fakeVideoId = (itunesId: number) => `vid${String(itunesId).padStart
 /** 검색 결과에서 빼버릴 곡 (매칭 실패 경로 테스트) */
 export const youtubeMissing = new Set<number>()
 export const downloads: string[] = []
+/** 받으려 하면 '받을 수 없는 영상'인 영상 (연령 제한 등: 어느 클라이언트로도 안 된다) */
+export const unplayable = new Set<string>()
+/** 곡 검색에 공식 음원 말고 더 나오는 영상 (곡 id → 영상들). 받을 수 없는 영상 대신 고를 후보 */
+export const EXTRA_VIDEOS = new Map<number, { videoId: string; title: string; channel: string; durationSec: number | null }[]>()
 
 /** 가짜 라우드니스 (음량 평준화): 영상 id마다 정해진 값. LOUDNESS에 넣으면 그 값(null = 응답에 없음) */
 export const LOUDNESS = new Map<string, number | null>()
@@ -321,12 +330,15 @@ export function fakeSearchVideos(query: string) {
   const only = YT_ONLY.filter((v) => q.includes(v.keyword)).map(({ keyword: _, ...v }) => ({ ...v, artists: [v.channel.replace(/ - Topic$/, '')] }))
   const songs = SONGS.filter(
     (s) => !youtubeMissing.has(s.id) && [s.us, s.kr].some((n) => n && q.includes(n[0].toLowerCase()) && q.includes(n[1].toLowerCase())),
-  ).map((s) => ({
-    videoId: fakeVideoId(s.id),
-    title: `${s.us[1]} - ${s.us[0]} (Official Audio)`,
-    artists: [s.us[1]],
-    channel: `${s.us[1]} - Topic`,
-    durationSec: Math.round(s.ms / 1000) as number | null,
-  }))
+  ).flatMap((s) => [
+    {
+      videoId: fakeVideoId(s.id),
+      title: `${s.us[1]} - ${s.us[0]} (Official Audio)`,
+      artists: [s.us[1]],
+      channel: `${s.us[1]} - Topic`,
+      durationSec: Math.round(s.ms / 1000) as number | null,
+    },
+    ...(EXTRA_VIDEOS.get(s.id) ?? []).map((v) => ({ ...v, artists: [v.channel] })),
+  ])
   return [...songs, ...only]
 }

@@ -14,7 +14,8 @@ import { db } from '../db/client.ts'
 import { assets, jobs, queues, sources, tracks } from '../db/schema.ts'
 import { nearCursorTrackIds, PRIORITY, requeue } from '../ingest/jobs.ts'
 import { ingestVideo } from '../ingest/worker.ts'
-import { findCandidates, MATCHER_VERSION, targetOf } from './index.ts'
+import { UnplayableError } from '../sources/youtube.ts'
+import { findCandidates, MATCHER_VERSION, rankMatches, targetOf } from './index.ts'
 import { ACCEPT_SCORE, type Candidate, pickBest, scoreCandidate } from './score.ts'
 
 const RECENT_MS = 6 * 60 * 60_000
@@ -22,6 +23,8 @@ const RECENT_MS = 6 * 60 * 60_000
 const MARGIN = 5
 /** 지금 영상이 이번 검색 결과에 없으면 채널명 등을 다 몰라 점수가 덜 정확하다 → 더 크게 */
 const UNSEEN_MARGIN = 10
+/** 더 맞는 영상이 받을 수 없는 영상(연령 제한 등)이면 다음 것을 몇 개까지 받아 보나 */
+const MAX_FALLBACKS = 3
 
 type Source = typeof sources.$inferSelect
 export type RefreshResult =
@@ -57,21 +60,22 @@ export async function judge(src: Source, track: typeof tracks.$inferSelect) {
   if (found.length === 0) throw new Error('검색 결과가 비었음')
   const best = pickBest(target, found)
   const cur = rescoreCurrent(src, found, target)
-  const better =
-    !!best &&
-    best.score >= ACCEPT_SCORE &&
-    best.candidate.videoId !== src.videoId &&
-    best.score > cur.scored.score + (cur.seen ? MARGIN : UNSEEN_MARGIN)
-  return { best, current: cur.scored, seen: cur.seen, better, found }
+  const beats = (s: { score: number; candidate: Candidate }) =>
+    s.score >= ACCEPT_SCORE && s.candidate.videoId !== src.videoId && s.score > cur.scored.score + (cur.seen ? MARGIN : UNSEEN_MARGIN)
+  const better = !!best && beats(best)
+  /** 지금 영상보다 확실히 더 맞는 영상들 (맞는 순서대로, 첫째가 best) */
+  const options = rankMatches(target, found).filter(beats)
+  return { best, current: cur.scored, seen: cur.seen, better, found, options }
 }
 
 async function refreshSource(src: Source, status: string | null): Promise<RefreshResult> {
   const [track] = await db.select().from(tracks).where(eq(tracks.id, src.trackId))
   if (!track) return { kind: 'none', trackId: src.trackId }
-  const { best, current, seen, better, found } = await judge(src, track)
+  const { best, current, seen, better, found, options } = await judge(src, track)
   const cur = { scored: current, seen }
 
-  if (!better || !best) {
+  /** 지금 영상 그대로 (새 방식으로 다시 채점한 점수·버전만 적는다) */
+  const keep = async () => {
     await db
       .update(sources)
       .set({
@@ -84,37 +88,52 @@ async function refreshSource(src: Source, status: string | null): Promise<Refres
     if (current.score < ACCEPT_SCORE) {
       console.warn(`[rematch] track ${src.trackId} ${track.artist} - ${track.title}: 지금 영상 "${src.title}"가 새 기준 미달(${current.score}), 대신할 영상 없음 → 수동 지정 필요`)
     }
-    return { kind: 'kept', trackId: src.trackId }
+    return { kind: 'kept', trackId: src.trackId } as const
   }
+  if (!better || !best) return keep()
 
-  const c = best.candidate
-  const next = {
-    videoId: c.videoId,
-    title: c.title,
-    artists: c.artists.join(', '),
-    durationSec: c.durationSec ?? null,
-    channel: c.channel ?? null,
-    score: best.score,
+  const nextOf = (s: { score: number; candidate: Candidate }) => ({
+    videoId: s.candidate.videoId,
+    title: s.candidate.title,
+    artists: s.candidate.artists.join(', '),
+    durationSec: s.candidate.durationSec ?? null,
+    channel: s.candidate.channel ?? null,
+    score: s.score,
     matcherVersion: MATCHER_VERSION,
     matchedAt: new Date(),
-  }
+  })
+  let chosen = best
   if (status === 'ready') {
-    // 다 받고 나서 폴더째 바꿔 끼운다. rev를 올려 세그먼트 URL(영구 캐시)이 바뀐다
-    const { dl, hls, sizeBytes } = await ingestVideo(c.videoId, src.trackId)
+    // 다 받고 나서 폴더째 바꿔 끼운다. rev를 올려 세그먼트 URL(영구 캐시)이 바뀐다.
+    // 더 맞는 영상이 받을 수 없는 영상(연령 제한 등)이면 다음 것, 다 그러면 지금 영상 그대로
+    let got: Awaited<ReturnType<typeof ingestVideo>> | null = null
+    for (const s of options.slice(0, MAX_FALLBACKS)) {
+      try {
+        got = await ingestVideo(s.candidate.videoId, src.trackId)
+        chosen = s
+        break
+      } catch (e) {
+        if (!(e instanceof UnplayableError)) throw e
+        console.warn(`[rematch] track ${src.trackId}: "${s.candidate.title}" ${e.message} → 건너뜀`)
+      }
+    }
+    if (!got) return keep()
+    const { dl, hls, sizeBytes } = got
     await db.transaction(async (tx) => {
-      await tx.update(sources).set(next).where(eq(sources.trackId, src.trackId))
+      await tx.update(sources).set(nextOf(chosen)).where(eq(sources.trackId, src.trackId))
       await tx
         .update(assets)
         .set({ sourceCodec: dl.mime, durationSec: hls.duration, sizeBytes, loudnessDb: dl.loudnessDb, rev: sql`${assets.rev} + 1`, updatedAt: new Date(), error: null })
         .where(eq(assets.trackId, src.trackId))
     })
   } else {
+    const next = nextOf(best)
     await db.update(sources).set(next).where(eq(sources.trackId, src.trackId))
     // 옛 영상 받기가 실패했던 곡은 새 영상으로 다시 받아 본다
     if (status === 'failed') await requeue(src.trackId, PRIORITY.normal)
   }
   console.log(
-    `[rematch] track ${src.trackId} ${track.artist} - ${track.title}: "${src.title}" (${cur.scored.score}) → "${c.title}" [${c.channel ?? '?'}] (${best.score})`,
+    `[rematch] track ${src.trackId} ${track.artist} - ${track.title}: "${src.title}" (${cur.scored.score}) → "${chosen.candidate.title}" [${chosen.candidate.channel ?? '?'}] (${chosen.score})`,
   )
   return { kind: 'changed', trackId: src.trackId }
 }

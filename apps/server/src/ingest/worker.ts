@@ -12,16 +12,19 @@ import { env } from '../env.ts'
 import { writeHls } from '../hls/fmp4.ts'
 import { dirSize, invalidateTrack, trackDir, tracksDir } from '../hls/store.ts'
 import { ensureLyrics } from '../library/lyrics.ts'
-import { MATCHER_VERSION, matchTrack } from '../match/index.ts'
-import { downloadAudio } from '../sources/youtube.ts'
+import { findCandidates, MATCHER_VERSION, matchTrack, rankMatches, targetOf } from '../match/index.ts'
+import { downloadAudio, UnplayableError } from '../sources/youtube.ts'
 import { evictIfNeeded } from './evict.ts'
 
 const MAX_ATTEMPTS = 3
+/** 고른 영상을 받을 수 없을 때(연령 제한 등) 다음으로 맞는 영상을 몇 개까지 받아 보나 */
+const MAX_FALLBACKS = 3
 
 class PermanentError extends Error {}
 
 type Job = typeof jobs.$inferSelect
 type Source = typeof sources.$inferSelect
+type Track = typeof tracks.$inferSelect
 type AssetStatus = (typeof assets.$inferSelect)['status']
 
 const setAsset = (trackId: number, status: AssetStatus, extra: PgUpdateSetSource<typeof assets> = {}) =>
@@ -129,13 +132,51 @@ export async function ingestVideo(videoId: string, trackId: number) {
   }
 }
 
+/**
+ * 고른 영상을 받는다. 로그인 없이 못 받는 영상(연령 제한·삭제·지역 제한)이면 같은 곡의 다음으로 맞는 영상(기준 이상)으로 바꿔 받는다:
+ * 공식 음원이 연령 제한이어도 공식 MV는 풀려 있곤 하다 (2026-12: 식케이 'NO FUCKERY'). 직접 지정한 영상은 바꾸지 않는다
+ */
+async function ingestPlayable(track: Track, source: Source) {
+  try {
+    return await ingestVideo(source.videoId, track.id)
+  } catch (e) {
+    if (!(e instanceof UnplayableError)) throw e
+    if (source.manual) throw new PermanentError(`${e.message}: 다른 영상으로 지정 필요`)
+    const options = rankMatches(targetOf(track), await findCandidates(track)).filter((s) => s.candidate.videoId !== source.videoId)
+    for (const s of options.slice(0, MAX_FALLBACKS)) {
+      const c = s.candidate
+      try {
+        const out = await ingestVideo(c.videoId, track.id)
+        await db
+          .update(sources)
+          .set({
+            videoId: c.videoId,
+            title: c.title,
+            artists: c.artists.join(', '),
+            durationSec: c.durationSec ?? null,
+            channel: c.channel ?? null,
+            score: s.score,
+            matcherVersion: MATCHER_VERSION,
+            matchedAt: new Date(),
+          })
+          .where(eq(sources.trackId, track.id))
+        console.warn(`[ingest] track ${track.id}: "${source.title}" ${e.message} → 다음 영상 "${c.title}" [${c.channel ?? '?'}] (${s.score})`)
+        return out
+      } catch (e2) {
+        if (!(e2 instanceof UnplayableError)) throw e2
+      }
+    }
+    throw new PermanentError(`${e.message}, 대신 받을 영상도 없음 (수동 지정 필요)`)
+  }
+}
+
 async function process(job: Job) {
   const [track] = await db.select().from(tracks).where(eq(tracks.id, job.trackId))
   if (!track) throw new PermanentError('track not found')
   const source = await ensureSource(track)
 
   await setAsset(track.id, 'downloading')
-  const { dl, hls, sizeBytes } = await ingestVideo(source.videoId, track.id)
+  const { dl, hls, sizeBytes } = await ingestPlayable(track, source)
   await setAsset(track.id, 'ready', {
     sourceCodec: dl.mime,
     durationSec: hls.duration,

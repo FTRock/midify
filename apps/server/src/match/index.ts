@@ -1,6 +1,6 @@
 import type { tracks } from '../db/schema.ts'
 import { searchVideos } from '../sources/youtube.ts'
-import { ACCEPT_SCORE, type Candidate, type MatchTarget, pickBest, type Scored } from './score.ts'
+import { ACCEPT_SCORE, type Candidate, type MatchTarget, pickBest, type Scored, scoreCandidate } from './score.ts'
 
 type Track = typeof tracks.$inferSelect
 
@@ -37,6 +37,19 @@ export async function findCandidates(t: Track): Promise<Candidate[]> {
     if (err) throw err.reason
   }
   return candidates
+}
+
+/** 기준(ACCEPT_SCORE) 이상인 영상을 맞는 순서대로 (같은 영상은 한 번, 점수가 같으면 pickBest처럼 먼저 나온 것부터) */
+export function rankMatches(target: MatchTarget, candidates: Candidate[]): Scored[] {
+  const seen = new Set<string>()
+  const out: Scored[] = []
+  for (const c of candidates) {
+    if (seen.has(c.videoId)) continue
+    seen.add(c.videoId)
+    const s = scoreCandidate(target, c)
+    if (s.score >= ACCEPT_SCORE) out.push(s)
+  }
+  return out.sort((a, b) => b.score - a.score)
 }
 
 /** 가장 맞는 YouTube 영상. 기준(ACCEPT_SCORE)에 못 미치면 null */
