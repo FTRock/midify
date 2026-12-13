@@ -1,8 +1,10 @@
-import { desc, eq } from 'drizzle-orm'
+import { desc, eq, inArray } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { likes, plays } from '../db/schema.ts'
-import { recentlyAutoAdded, recommend, rememberAutoAdded, type Recommendation } from '../discover/recommend.ts'
+import { likes, plays, tracks } from '../db/schema.ts'
+import { lastAutoAdded, recentAutoAdded, recordAutoAdded, skippedAmong } from '../discover/autoplay-memory.ts'
+import { recommend, type Recommendation } from '../discover/recommend.ts'
 import { RateLimitedError } from '../sources/http.ts'
+import { itunesStatsLine, pendingWarm, prefetchArtistSongs } from '../sources/itunes.ts'
 import type { User } from '../users.ts'
 import { addToQueue, queueFor, stateFor, type QueueState } from './service.ts'
 
@@ -18,6 +20,25 @@ type AutofillResult = { added: number; state: QueueState }
  * 추천을 고르는 동안(외부 요청) 그 사람의 커서·큐 변경까지 막힌다
  */
 const inflight = new Map<number, Promise<AutofillResult>>()
+
+/**
+ * 자동 재생 시드: 지금 곡과 그 앞에서 들은 곡 (빨리 넘긴 곡은 뺀다). 예전엔 큐 끝 세 곡이었는데, 한 번 붙인 뒤엔 그게 자동 재생이
+ * 붙여 놓고 아직 안 들은 곡이라 자동 재생이 제 추천을 시드로 또 추천했다 (작은 장면에서 Laur → Laur → Laur: 2026-12).
+ * 앞에서 들은 곡이 하나도 없으면 지금 곡, 그것도 넘긴 곡이면 큐 끝에서
+ */
+export function autoplaySeeds(trackIds: number[], cursor: number, skipped: Set<number>): number[] {
+  const out: number[] = []
+  const c = Math.min(Math.max(cursor, 0), trackIds.length - 1)
+  for (let i = c; i >= 0 && i >= c - 12 && out.length < 3; i--) {
+    const id = trackIds[i]!
+    if (!skipped.has(id) && !out.includes(id)) out.push(id)
+  }
+  if (out.length === 0) {
+    for (let i = trackIds.length - 1; i >= 0 && out.length < 3; i--) if (!skipped.has(trackIds[i]!)) out.push(trackIds[i]!)
+  }
+  if (out.length === 0 && trackIds[c] !== undefined) out.push(trackIds[c]!)
+  return out
+}
 
 /**
  * 자동 재생: 큐 끝에 가까워지면 마지막 곡들을 시드로 추천곡 3개를 이어 붙인다.
@@ -37,21 +58,30 @@ async function autofillNow(user: User): Promise<AutofillResult> {
   if (q.trackIds.length === 0 || remaining >= LOW_WATER) return { added: 0, state: await stateFor(user) }
   // 큐 끝이 가까운데 안 붙인 이유를 남긴다 (곡이 안 넘어간다는 제보를 볼 때)
   const why = (added: number, note = '') =>
-    console.log(`[autofill] user=${user.id} remaining=${remaining} autoplay=${user.settings.autoplay} repeat=${user.settings.repeat} added=${added}${note}`)
+    console.log(
+      `[autofill] user=${user.id} remaining=${remaining} autoplay=${user.settings.autoplay} repeat=${user.settings.repeat} added=${added}${note}` +
+        ` itunes(ok/limited)=${itunesStatsLine()} pending=${pendingWarm()}`,
+    )
   // 반복 중엔 큐가 처음으로 돌아가니 붙이지 않는다 (자동 재생을 끄면 '큐만 재생')
   if (!user.settings.autoplay || user.settings.repeat !== 'off') {
     why(0)
     return { added: 0, state: await stateFor(user) }
   }
+  const skipped = await skippedAmong(user.id, q.trackIds.slice(Math.max(0, q.cursorIndex - 12)))
   // 큐 끝 곡들의 아티스트와 최근에 자동 재생이 붙였던 곡은 덜 (한 아티스트로만 흘러가거나 날마다 같은 곡만 붙지 않게)
   const recs = await recommend(user, {
-    seeds: q.trackIds.slice(-3).reverse(),
+    seeds: autoplaySeeds(q.trackIds, q.cursorIndex, skipped),
     exclude: q.trackIds,
     recent: q.trackIds.slice(-10),
-    avoid: recentlyAutoAdded(user.id),
+    avoidTracks: await recentAutoAdded(user.id),
     limit: 6,
     // 셋 중 들어 본 곡은 하나까지 (새 곡 후보가 있으면)
     familiarMax: 1 / 3,
+    // 자동 재생이 최근 붙인 9곡과 붙일 곡을 합쳐 한 아티스트는 두 곡까지 (다른 후보가 있으면). 내가 고른 곡은 세지 않는다:
+    // 한 아티스트를 이어 듣는 사람은 따라가고(평가: 큐 끝까지 세면 hit@10 14% → 9%), 자동 재생이 스스로 한 아티스트로 흘러가는 것만 막는다
+    artistCap: 2,
+    artistCapOver: await lastAutoAdded(user.id, 9),
+    autoplay: true,
   })
   // 받기에 실패한 곡은 저절로 다시 받지 않는다: 붙이면 재생이 그 곡에서 멈춘다
   const usable = recs.filter((r) => r.status !== 'failed')
@@ -75,9 +105,15 @@ async function autofillNow(user: User): Promise<AutofillResult> {
     state = await addToQueue(user, known.map((r) => r.itunesId), 'append')
     added = known
   }
-  rememberAutoAdded(user.id, added.map((r) => r.itunesId))
   // 못 찾은 곡은 addToQueue가 조용히 빼므로 실제로 늘어난 수를 센다
   const n = Math.max(0, state.items.length - q.trackIds.length)
+  const appended = state.items.slice(q.trackIds.length).map((i) => i.trackId).filter((id): id is number => id !== null)
+  await recordAutoAdded(user.id, appended)
+  // 붙인 곡은 곧 시드가 된다: 그 아티스트 곡을 한가할 때 미리 받아 둔다
+  if (appended.length) {
+    const rows = await db.select({ artistId: tracks.artistId }).from(tracks).where(inArray(tracks.id, appended))
+    prefetchArtistSongs(rows.map((r) => r.artistId).filter((a): a is number => !!a))
+  }
   why(n)
   return { added: n, state }
 }

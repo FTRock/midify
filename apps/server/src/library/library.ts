@@ -2,7 +2,7 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { assets, likes, playlists, plays, tracks } from '../db/schema.ts'
-import { rememberQuickSkip } from '../discover/quick-skips.ts'
+import { recordQuickSkip, wasAutoAdded } from '../discover/autoplay-memory.ts'
 import type { User } from '../users.ts'
 import { ensureTracks, keyOf, summariesByTrackIds, type TrackSummary } from './tracks.ts'
 
@@ -162,8 +162,8 @@ export async function recordPlay(
 ) {
   await db.update(assets).set({ lastAccessAt: new Date() }).where(eq(assets.trackId, v.trackId))
   if (v.listenedSec < MIN_LISTEN_SEC && !v.completed) {
-    // 기록은 안 하지만 추천은 며칠 피한다 (안 들은 곡으로 보여 자동 재생이 다시 붙이지 않게)
-    rememberQuickSkip(user.id, v.trackId)
+    // 기록은 안 하지만 추천은 피한다 (안 들은 곡으로 보여 자동 재생이 다시 붙이지 않게)
+    await recordQuickSkip(user.id, v.trackId)
     return false
   }
   // 기기 시계가 조금 빠르면 지금으로. 너무 오래된 건 버린다
@@ -180,12 +180,15 @@ export async function recordPlay(
       .limit(1)
     if (dup) return true
   }
+  // 자동 재생이 붙인 곡을 들은 것이면 표시 (추천이 이 전이를 덜 믿는다). 오프라인 기록은 그때(playedAt) 기준
+  const viaAutoplay = await wasAutoAdded(user.id, v.trackId, playedAt ?? new Date())
   await db.insert(plays).values({
     userId: user.id,
     trackId: v.trackId,
     prevTrackId: v.prevTrackId ?? null,
     listenedSec: v.listenedSec,
     completed: v.completed,
+    viaAutoplay,
     ...(playedAt ? { playedAt } : {}),
   })
   return true

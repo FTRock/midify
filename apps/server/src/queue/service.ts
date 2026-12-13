@@ -4,7 +4,7 @@ import { db } from '../db/client.ts'
 import { assets, queues } from '../db/schema.ts'
 import { buildQueuePlaylist, type QueueEntry, type TimelineEntry } from '../hls/playlist.ts'
 import { readTrackPlaylist, segmentUrl } from '../hls/store.ts'
-import { rememberQuickSkip } from '../discover/quick-skips.ts'
+import { recordQuickSkip } from '../discover/autoplay-memory.ts'
 import { ensureWindow } from '../ingest/jobs.ts'
 import { resolveTracks, summariesByTrackIds, type ItemStatus, type TrackSummary } from '../library/tracks.ts'
 import type { User } from '../users.ts'
@@ -310,7 +310,9 @@ async function clearQueueNow(user: User) {
  * 추천엔 안 들은 곡으로 보이고, 자동 재생이 방금 넘긴 곡을 다시 붙였다 (2026-12)
  */
 const cursorSince = new Map<number, { trackId: number; at: number }>()
-const QUICK_SKIP_MS = 30_000
+let QUICK_SKIP_MS = 30_000
+/** 테스트: 넘김 판단 시간을 줄인다 (30초를 기다릴 수 없다) */
+export const _setQuickSkipMs = (ms: number) => (QUICK_SKIP_MS = ms)
 
 /** 클라이언트가 지금 어디 듣는지 알려준다 → 이어 듣기 + 다음 곡들 미리 받기 */
 async function setCursorNow(user: User, v: { version: number; index: number; positionSec: number }) {
@@ -329,7 +331,7 @@ async function setCursorNow(user: User, v: { version: number; index: number; pos
     const arriving = q.trackIds[v.index]!
     const since = cursorSince.get(user.id)
     if (since && leaving !== undefined && since.trackId === leaving && leaving !== arriving && now - since.at < QUICK_SKIP_MS) {
-      rememberQuickSkip(user.id, leaving)
+      await recordQuickSkip(user.id, leaving)
     }
     cursorSince.set(user.id, { trackId: arriving, at: now })
     await ensureWindow(q.trackIds, v.index)

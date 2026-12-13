@@ -254,6 +254,11 @@ export const plays = pgTable(
     listenedSec: real('listened_sec').notNull(),
     completed: boolean('completed').notNull().default(false),
     playedAt: timestamp('played_at', { withTimezone: true }).defaultNow().notNull(),
+    /**
+     * 자동 재생이 붙인 곡을 들은 것 (autoplay_adds로 서버가 짐작한다: 클라이언트는 출처를 보내지 않는다).
+     * 추천은 이런 전이를 덜 믿는다: 자동 재생이 잘못 붙인 곡을 그냥 들어도 '이어 들은 기록'이 쌓여 같은 실수를 되풀이했다 (2026-12)
+     */
+    viaAutoplay: boolean('via_autoplay').notNull().default(false),
   },
   (t) => [
     index('plays_time_idx').on(t.playedAt),
@@ -261,6 +266,56 @@ export const plays = pgTable(
     index('plays_track_idx').on(t.trackId, t.playedAt),
     index('plays_prev_idx').on(t.prevTrackId),
   ],
+)
+
+/** 자동 재생이 붙인 곡: 다시 붙이지 않기 · 그 곡을 들은 재생을 표시하기 (plays.viaAutoplay) · 빨리 넘긴 게 거절인지 가리기. 30일 넘은 건 지운다 */
+export const autoplayAdds = pgTable(
+  'autoplay_adds',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    trackId: integer('track_id')
+      .notNull()
+      .references(() => tracks.id, { onDelete: 'cascade' }),
+    addedAt: timestamp('added_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('autoplay_adds_user_time_idx').on(t.userId, t.addedAt), index('autoplay_adds_user_track_idx').on(t.userId, t.trackId)],
+)
+
+/**
+ * 30초도 안 듣고 넘긴 곡 (재생 기록엔 남지 않는다). auto = 자동 재생이 붙인 곡이었다 (그러면 거절: 며칠 추천하지 않는다.
+ * 내가 넣은 곡을 넘긴 건 '지금은 아님': 자동 재생에서만 하루). 30일 넘은 건 지운다
+ */
+export const quickSkips = pgTable(
+  'quick_skips',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    trackId: integer('track_id')
+      .notNull()
+      .references(() => tracks.id, { onDelete: 'cascade' }),
+    auto: boolean('auto').notNull().default(false),
+    skippedAt: timestamp('skipped_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('quick_skips_user_time_idx').on(t.userId, t.skippedAt)],
+)
+
+/**
+ * iTunes 조회 결과 캐시 (추천 재료: 아티스트 곡 · 곡 검색). 메모리 캐시만으론 배포(재시작)마다 비어서, 한도(분당 20회) 안에서
+ * 한가할 때 미리 받아 둔 것도 날아갔다. 곡(tracks)에 넣지 않는 건 tracks를 도는 작업(rematch 등)이 이 곡들까지 찾지 않게
+ */
+export const itunesCache = pgTable(
+  'itunes_cache',
+  {
+    key: text('key').primaryKey(),
+    value: jsonb('value').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('itunes_cache_expires_idx').on(t.expiresAt)],
 )
 
 /** LRCLIB 가사 캐시 (없음도 캐시해서 재조회 안 함) */

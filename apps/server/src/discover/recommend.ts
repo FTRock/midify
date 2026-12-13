@@ -29,13 +29,13 @@ import { and, eq, inArray, ne, type SQL, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { sources, tracks } from '../db/schema.ts'
 import { attachKnown, summariesByTrackIds, type TrackSummary } from '../library/tracks.ts'
-import { artistSongs, artistSongsByName, cachedArtistSongs, type ItunesTrack, SPARE } from '../sources/itunes.ts'
+import { artistSongs, artistSongsByName, cachedArtistSongs, type ItunesTrack, loadItunesCache, SPARE } from '../sources/itunes.ts'
 import { nameVariants, relatedArtists } from '../sources/ytmusic.ts'
 import { normalize } from '../match/score.ts'
 import type { User } from '../users.ts'
 import { chart, CHART_COUNTRIES, type ChartCountry } from './charts.ts'
 import { allowedFamilies, type Family, familyOf } from './genre.ts'
-import { recentQuickSkips } from './quick-skips.ts'
+import { quickSkipped } from './autoplay-memory.ts'
 import { type RadioHits, radioSongs } from './radio.ts'
 
 export interface Recommendation extends TrackSummary {
@@ -73,6 +73,11 @@ export const tuning = {
   context: true,
   /** Deezer 아티스트 라디오 (discover/radio.ts): 시드 아티스트를 듣는 사람들이 함께 듣는 곡 → similar */
   radio: true,
+  /**
+   * 자동 재생이 붙인 곡을 들은 재생(plays.viaAutoplay)은 전이 · 같은 세션 기록으로 0.4만큼만 (내가 고른 흐름보다 약한 근거).
+   * 자동 재생이 잘못 붙인 곡을 그냥 들어도 기록이 쌓여 같은 곡이 또 붙던 고리를 끊는다 (2026-12)
+   */
+  origin: true,
 }
 
 /**
@@ -297,29 +302,6 @@ async function tasteOf(userId: number, nowSql: SQL, before: (col?: SQL) => SQL):
 /** 내가 즐겨 듣는 정도 (들은 정도 + 좋아요) */
 const favOf = (t: { pos: number; neg: number; fav: number }) => t.pos + t.fav
 
-/**
- * 자동 재생이 최근에 붙인 곡 (사용자별, 메모리, 사흘): 다음 날 같은 시드에서 같은 곡만 또 붙지 않게 조금 덜.
- * autofill.ts가 붙인 뒤 기록하고 avoid로 넘긴다
- */
-const autoAdded = new Map<number, Map<number, number>>()
-const AUTO_MEMORY_MS = 3 * 86_400_000
-
-export function rememberAutoAdded(userId: number, keys: number[]) {
-  const m = autoAdded.get(userId) ?? new Map<number, number>()
-  for (const k of keys) {
-    m.delete(k)
-    m.set(k, Date.now())
-  }
-  while (m.size > 300) m.delete(m.keys().next().value!)
-  autoAdded.set(userId, m)
-}
-
-export function recentlyAutoAdded(userId: number): number[] {
-  const m = autoAdded.get(userId)
-  if (!m) return []
-  for (const [k, at] of m) if (Date.now() - at > AUTO_MEMORY_MS) m.delete(k)
-  return [...m.keys()]
-}
 
 export async function recommend(
   user: User,
@@ -331,6 +313,14 @@ export async function recommend(
     recent?: number[]
     /** 덜 추천할 곡 키 (자동 재생이 최근에 붙였던 곡) */
     avoid?: number[]
+    /** 덜 추천할 곡 (trackId: 자동 재생이 최근에 붙였던 곡, DB autoplay_adds) */
+    avoidTracks?: number[]
+    /** 자동 재생: 내가 넣었다 빨리 넘긴 곡도 하루는 뺀다 (홈은 자동 재생이 붙였다 넘긴 곡만) */
+    autoplay?: boolean
+    /** artistCapOver와 이 목록을 합쳐 한 아티스트는 이만큼까지 (다른 후보가 있으면). 자동 재생 2 */
+    artistCap?: number
+    /** artistCap을 셀 곡 (기본: 큐 끝 10곡). 자동 재생: 최근 자동 재생이 붙인 곡 (큐를 새로 시작해도 같은 아티스트만 이어지지 않게) */
+    artistCapOver?: number[]
     /** 이 시각 전의 내 기록만 본다 (평가 스크립트가 지난 시점을 재현할 때). 기본: 지금 */
     asOf?: Date
     /**
@@ -345,6 +335,7 @@ export async function recommend(
     familiarMax?: number
   },
 ): Promise<Recommendation[]> {
+  await loadItunesCache() // DB에 남겨 둔 추천 재료 (처음 한 번)
   const seeds = [...new Set(opts.seeds)].slice(0, 5)
   const limit = opts.limit ?? 10
   /** 기준 시각: 평가용 asOf가 있으면 그 전 기록만, 없으면 DB의 지금 (방금 기록된 곡도 빠짐없이) */
@@ -481,8 +472,9 @@ export async function recommend(
 
     // 1) 전이: 시드 다음에 내가 이어 들은 곡 (넘긴 곡은 이어 들은 게 아니다)
     const notSkipped = tuning.skips ? sql`and not ${SKIPPED}` : sql``
+    const viaAuto = tuning.origin ? sql`case when p.via_autoplay then 0.4 else 1.0 end` : sql`1.0`
     const flow = await db.execute<{ track_id: number; n: number }>(sql`
-      select p.track_id, count(*)::int as n from plays p join tracks t on t.id = p.track_id
+      select p.track_id, sum(${viaAuto})::float8 as n from plays p join tracks t on t.id = p.track_id
       where p.user_id = ${user.id} and p.prev_track_id in ${seeds} ${before(sql`p.played_at`)} ${notSkipped}
       group by p.track_id order by n desc limit 30`)
     await addTracks([...flow].map((r) => ({ trackId: r.track_id, pts: 3 * r.n })), 'flow')
@@ -497,6 +489,7 @@ export async function recommend(
           order by played_at desc limit 300
         )
         select s.seed, p.track_id, sum(
+          ${viaAuto} *
           exp(-abs(extract(epoch from (p.played_at - s.played_at))) / 1200.0)
           * case when p.played_at > s.played_at then 1.0 else 0.5 end
           * exp(-extract(epoch from (${nowSql} - p.played_at)) / 86400.0 * ${LN2 / 60})
@@ -721,10 +714,11 @@ export async function recommend(
     select distinct track_id from plays
     where user_id = ${user.id} and played_at > ${nowSql} - interval '3 hours' ${before()}`)
   for (const r of recent) excluded.add(r.track_id)
-  // 30초도 안 듣고 넘긴 곡 (기록엔 없어 '안 들은 곡'으로 보인다): 며칠은 다시 추천하지 않는다
-  if (!asOf) for (const id of recentQuickSkips(user.id)) excluded.add(id)
+  // 30초도 안 듣고 넘긴 곡 (기록엔 없어 '안 들은 곡'으로 보인다): 자동 재생이 붙였다 넘긴 곡은 며칠, 자동 재생이면 내가 넣었다 넘긴 곡도 하루
+  if (!asOf) for (const id of await quickSkipped(user.id, { autoplay: !!opts.autoplay })) excluded.add(id)
 
-  await fillMeta(queueTail)
+  const capOver = [...new Set(opts.artistCapOver ?? queueTail)]
+  await fillMeta([...new Set([...queueTail, ...capOver])])
 
   // 같은 노래의 다른 발매본(싱글·앨범·리마스터)은 하나로: 제외 목록에 있는 곡의 다른 버전도 뺀다
   const songKey = (t: Pick<TrackSummary, 'title' | 'artist'>) => `${normalize(t.title)}|${normalize(t.artist)}`
@@ -790,7 +784,13 @@ export async function recommend(
     const m = meta.get(id)
     if (m) tailArtists.set(artistKey(m.artistId, m.artist), (tailArtists.get(artistKey(m.artistId, m.artist)) ?? 0) + 1)
   }
+  const capArtists = new Map<string, number>()
+  for (const id of capOver) {
+    const m = meta.get(id)
+    if (m) capArtists.set(artistKey(m.artistId, m.artist), (capArtists.get(artistKey(m.artistId, m.artist)) ?? 0) + 1)
+  }
   const avoid = new Set(opts.avoid ?? [])
+  const avoidTracks = new Set(opts.avoidTracks ?? [])
   const perArtist = new Map<string, number>()
   const taken = new Set<number>()
   let familiarCount = 0
@@ -804,19 +804,29 @@ export async function recommend(
     // 가까운 곡을 다 쓰면 목록을 짧게 끝낸다: 모자란 자리를 먼 곡으로 채우면 '리듬 게임 곡 뒤에 걸그룹 곡'이 된다 (2026-12).
     // 자동 재생은 남은 곡이 적어지면 다시 부르니 그때 새로 모인 후보로 잇는다
     const nearLeft = cands.some((c, i) => !c.far && !taken.has(i) && (perArtist.get(c.who) ?? 0) < 2 && (!newLeft || goodNew(c)))
+    // 자동 재생이 최근 많이 붙인 아티스트는 다른 후보가 있으면 건너뛴다 (artistCap)
+    const crowded = (c: (typeof cands)[number]) =>
+      opts.artistCap !== undefined && (capArtists.get(c.who) ?? 0) + (perArtist.get(c.who) ?? 0) >= opts.artistCap
+    const roomyLeft =
+      opts.artistCap !== undefined &&
+      cands.some(
+        (c, i) =>
+          !taken.has(i) && (perArtist.get(c.who) ?? 0) < 2 && (!newLeft || goodNew(c)) && !(c.far && (nearLeft || out.length > 0)) && !crowded(c),
+      )
     let best = -1
     let bestScore = -Infinity
     for (const [i, c] of cands.entries()) {
       if (taken.has(i) || (perArtist.get(c.who) ?? 0) >= 2) continue
       if (newLeft && !goodNew(c)) continue
       if (c.far && (nearLeft || out.length > 0)) continue
+      if (roomyLeft && crowded(c)) continue
       let v = c.final
       if (tuning.diversity) {
         // 장르는 덜지 않는다: 한 번 들을 때 분위기가 이어지는 게 자연스럽다 (시드와 같은 장르를 올리는 것도 그래서)
         v *= 0.85 ** (perArtist.get(c.who) ?? 0)
         // 큐 끝 10곡에 같은 아티스트가 셋 이상이면 (한 아티스트로만 흘러가는 중) 그 아티스트는 덜
         v *= 0.8 ** Math.max(0, (tailArtists.get(c.who) ?? 0) - 2)
-        if (avoid.has(c.s.itunesId)) v *= 0.5
+        if (avoid.has(c.s.itunesId) || (c.s.trackId !== null && avoidTracks.has(c.s.trackId))) v *= 0.5
       }
       if (v > bestScore) {
         bestScore = v

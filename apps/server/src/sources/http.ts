@@ -20,6 +20,10 @@ export interface TakeOptions {
    * 줄 서지 않고 바로 RateLimitedError (추천은 그 재료만 빼고 계산한다)
    */
   reserve?: number
+  /** reserve를 창 크기의 비율로 (0~1). reserve가 있으면 그걸 쓴다 */
+  reserveShare?: number
+  /** 통계용 이름 (sources/itunes.ts itunesStats) */
+  label?: string
 }
 
 interface Waiter {
@@ -39,8 +43,19 @@ export class RateLimiter {
 
   constructor(
     private readonly max: number,
-    private readonly windowMs: number,
+    readonly windowMs: number,
   ) {}
+
+  #reserveOf(opts: TakeOptions) {
+    return opts.reserve ?? (opts.reserveShare ? Math.ceil(this.max * opts.reserveShare) : 0)
+  }
+
+  /** 지금 이 줄(reserve)로 바로 받을 수 있는 자리 수 (누가 줄 서 있으면 0) */
+  room(opts: TakeOptions = {}): number {
+    this.#prune(Date.now())
+    if (this.#queue.length) return 0
+    return Math.max(0, this.max - this.#reserveOf(opts) - this.#hits.length)
+  }
 
   #prune(now: number) {
     while (this.#hits.length && now - this.#hits[0]! >= this.windowMs) this.#hits.shift()
@@ -61,8 +76,9 @@ export class RateLimiter {
     const now = Date.now()
     this.#prune(now)
     if (opts.signal?.aborted) return Promise.reject(opts.signal.reason)
-    if (opts.reserve) {
-      const cap = this.max - opts.reserve
+    const reserve = this.#reserveOf(opts)
+    if (reserve) {
+      const cap = this.max - reserve
       if (this.#queue.length === 0 && this.#hits.length < cap) {
         this.#hits.push(now)
         return Promise.resolve()
@@ -134,6 +150,9 @@ export class TtlCache<V> {
   set(k: string, v: V, ttlMs = this.ttlMs) {
     if (this.#m.size >= this.maxEntries) this.#m.delete(this.#m.keys().next().value!)
     this.#m.set(k, { at: Date.now(), v, ttl: ttlMs })
+  }
+  clear() {
+    this.#m.clear()
   }
 }
 

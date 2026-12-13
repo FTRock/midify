@@ -25,6 +25,7 @@ process.env.MEDIA_DIR = join(root, 'media')
 process.env.MEDIA_MAX_GB = '0' // 캐시 정리는 테스트에서 직접 켠다
 process.env.DEV_USER = 'local'
 process.env.ITUNES_PER_MINUTE = '100000' // 가짜망이라 제한 없음
+process.env.ITUNES_WARM = '0' // 미뤄 둔 추천 재료를 한가할 때 받기: 켜는 테스트만 (_resetItunesForTest)
 
 installFakeNet()
 

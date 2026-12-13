@@ -141,8 +141,18 @@ export async function evaluate(user: User, hs: Holdout[], limit = 10): Promise<M
   for (const h of hs) {
     // 자동 재생처럼: 큐(같은 세션에서 앞서 들은 곡)는 제외하고, 큐 끝 아티스트는 덜
     // EVAL_FAMILIAR_MAX=0.334: 자동 재생처럼 들어 본 곡 비율을 묶어서 (autofill.ts familiarMax)
-    const familiarMax = Bun.env.EVAL_FAMILIAR_MAX ? Number(Bun.env.EVAL_FAMILIAR_MAX) : undefined
-    const recs = await recommend(user, { seeds: h.seeds, exclude: h.exclude, recent: h.exclude.slice(-10), limit, asOf: h.asOf, familiarMax })
+    // EVAL_AUTOPLAY=1: 자동 재생 옵션 그대로 (들은 곡 1/3, 아티스트 묶음은 자동 재생이 붙인 곡만 세므로 평가 기록에선 0곡)
+    const autoplay = Bun.env.EVAL_AUTOPLAY === '1'
+    const familiarMax = autoplay ? 1 / 3 : Bun.env.EVAL_FAMILIAR_MAX ? Number(Bun.env.EVAL_FAMILIAR_MAX) : undefined
+    const recs = await recommend(user, {
+      seeds: h.seeds,
+      exclude: h.exclude,
+      recent: h.exclude.slice(-10),
+      limit,
+      asOf: h.asOf,
+      familiarMax,
+      ...(autoplay ? { artistCap: 2, artistCapOver: [], autoplay: true } : {}),
+    })
     const rank = recs.findIndex((r) => r.itunesId === h.target)
     if (rank >= 0) {
       hit++
