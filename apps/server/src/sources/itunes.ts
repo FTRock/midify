@@ -76,12 +76,13 @@ const isSong = (r: RawResult): r is Raw =>
 export const URGENT: TakeOptions = { priority: 0, maxWaitMs: 5_000 }
 const SOFT: TakeOptions = { priority: 0, maxWaitMs: 1_500 }
 /** 추천 재료: 창의 40%는 사람(검색·큐에 넣기) 몫으로 남기고, 모자라면 기다리지 않고 그 재료만 뺀다 */
-const BACKGROUND: TakeOptions = { priority: 10, maxWaitMs: 2_000, reserve: Math.ceil(env.itunesPerMinute * 0.4) }
+export const BACKGROUND: TakeOptions = { priority: 10, maxWaitMs: 2_000, reserve: Math.ceil(env.itunesPerMinute * 0.4) }
 /**
- * 추천의 덤 재료(Deezer 라디오 곡 잇기): 창의 70%는 남겨 두고 그 아래로 비어 있을 때만. 비슷한 아티스트(BACKGROUND)를 굶기지 않게
- * (라디오가 한도를 같이 쓰자 비슷한 아티스트 재료가 비어, 후보가 내 기록과 차트만 남았다: 2026-12)
+ * 추천의 덤 재료(시드 아티스트 본인 곡: DB에 그 아티스트 곡이 있으면 그걸로 대신한다): 창의 70%는 남겨 두고 그 아래로 비어 있을 때만.
+ * 처음엔 Deezer 라디오 곡 잇기에 썼는데, 같은 추천의 아티스트 · 비슷한 아티스트 조회가 먼저 창을 채워 라디오 검색은 늘 실패했다
+ * (배포 뒤 자동 재생 43번에 라디오 검색 실패 127번: 2026-12) → 라디오는 BACKGROUND, 대신할 게 있는 시드 아티스트 곡이 여기로
  */
-const SPARE: TakeOptions = { priority: 20, maxWaitMs: 0, reserve: Math.ceil(env.itunesPerMinute * 0.7) }
+export const SPARE: TakeOptions = { priority: 20, maxWaitMs: 0, reserve: Math.ceil(env.itunesPerMinute * 0.7) }
 
 async function callAll(path: 'search' | 'lookup', params: Record<string, string>, want: TakeOptions): Promise<RawResult[]> {
   const url = new URL(`https://itunes.apple.com/${path}`)
@@ -163,7 +164,7 @@ export const cachedSoftSearch = (term: string) => softSearchCache.get(term.trim(
  * 추천 재료용 곡 검색 여러 개 ('아티스트 제목', discover/radio.ts): 검색은 하나씩, 한글 표기는 한 번에 묶어서 (검색어 N개 → 요청 N+1).
  * 사람 몫을 남기고 뒤로 서며, 붐비거나 실패한 검색어는 결과에서 빠진다 (기억하지 않아 다음에 다시). 결과는 하루 기억
  */
-export async function searchSongsSoft(terms: string[], limit = 5, want: TakeOptions = SPARE): Promise<Map<string, ItunesTrack[]>> {
+export async function searchSongsSoft(terms: string[], limit = 5, want: TakeOptions = BACKGROUND): Promise<Map<string, ItunesTrack[]>> {
   const out = new Map<string, ItunesTrack[]>()
   const ask: string[] = []
   for (const t of new Set(terms.map((x) => x.trim()).filter(Boolean))) {
@@ -223,13 +224,14 @@ export async function lookup(ids: number[]): Promise<Map<number, ItunesTrack>> {
 }
 
 /** 아티스트의 곡들 (추천용). iTunes가 인기순에 가깝게 돌려준다. */
-export function artistSongs(artistId: number, limit = 20): Promise<ItunesTrack[]> {
+export function artistSongs(artistId: number, limit = 20, want: TakeOptions = BACKGROUND): Promise<ItunesTrack[]> {
   const key = `${artistId}:${limit}`
   const hit = artistCache.get(key)
   if (hit) return Promise.resolve(hit)
   return once(`artist:${key}`, async () => {
-    const raws = await call('lookup', { id: String(artistId), entity: 'song', limit: String(limit), country: env.itunesCountry }, BACKGROUND)
-    const { tracks, localized } = await localize(raws)
+    const raws = await call('lookup', { id: String(artistId), entity: 'song', limit: String(limit), country: env.itunesCountry }, want)
+    // 현지화도 같은 줄에서 (기본 SOFT로 물으면 추천 조회가 사람 몫을 쓴다)
+    const { tracks, localized } = await localize(raws, want)
     artistCache.set(key, tracks, localized ? undefined : 60_000)
     return tracks
   })

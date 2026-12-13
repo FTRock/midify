@@ -140,7 +140,9 @@ export async function evaluate(user: User, hs: Holdout[], limit = 10): Promise<M
   const genreById = new Map(genreRows.map((r) => [r.id, r.genre]))
   for (const h of hs) {
     // 자동 재생처럼: 큐(같은 세션에서 앞서 들은 곡)는 제외하고, 큐 끝 아티스트는 덜
-    const recs = await recommend(user, { seeds: h.seeds, exclude: h.exclude, recent: h.exclude.slice(-10), limit, asOf: h.asOf })
+    // EVAL_FAMILIAR_MAX=0.334: 자동 재생처럼 들어 본 곡 비율을 묶어서 (autofill.ts familiarMax)
+    const familiarMax = Bun.env.EVAL_FAMILIAR_MAX ? Number(Bun.env.EVAL_FAMILIAR_MAX) : undefined
+    const recs = await recommend(user, { seeds: h.seeds, exclude: h.exclude, recent: h.exclude.slice(-10), limit, asOf: h.asOf, familiarMax })
     const rank = recs.findIndex((r) => r.itunesId === h.target)
     if (rank >= 0) {
       hit++

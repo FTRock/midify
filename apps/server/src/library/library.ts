@@ -2,6 +2,7 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { assets, likes, playlists, plays, tracks } from '../db/schema.ts'
+import { rememberQuickSkip } from '../discover/quick-skips.ts'
 import type { User } from '../users.ts'
 import { ensureTracks, keyOf, summariesByTrackIds, type TrackSummary } from './tracks.ts'
 
@@ -160,7 +161,11 @@ export async function recordPlay(
   v: { trackId: number; prevTrackId?: number | null; listenedSec: number; completed: boolean; playedAt?: string },
 ) {
   await db.update(assets).set({ lastAccessAt: new Date() }).where(eq(assets.trackId, v.trackId))
-  if (v.listenedSec < MIN_LISTEN_SEC && !v.completed) return false
+  if (v.listenedSec < MIN_LISTEN_SEC && !v.completed) {
+    // 기록은 안 하지만 추천은 며칠 피한다 (안 들은 곡으로 보여 자동 재생이 다시 붙이지 않게)
+    rememberQuickSkip(user.id, v.trackId)
+    return false
+  }
   // 기기 시계가 조금 빠르면 지금으로. 너무 오래된 건 버린다
   const now = Date.now()
   const at = v.playedAt === undefined ? null : Date.parse(v.playedAt)

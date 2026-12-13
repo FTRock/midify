@@ -646,6 +646,21 @@ describe('자동 재생 (autofill)', () => {
     expect((await autofill(off)).added).toBe(0)
   })
 
+  test('30초도 안 돼 넘긴 곡(기록엔 안 남는다)은 다시 추천하지 않는다', async () => {
+    const me = await freshUser('auto-quick-skip')
+    let s = await addToQueue(me, [1001, 1002], 'replace')
+    s = (await autofill(me)).state
+    const auto = s.items.slice(2).map((i) => i.trackId!)
+    expect(auto).toHaveLength(3)
+    // 붙은 곡으로 가서 바로 다음으로 (30초 안): 그 곡은 빨리 넘긴 곡
+    await setCursor(me, { version: s.version, index: 2, positionSec: 0 })
+    await setCursor(me, { version: s.version, index: 3, positionSec: 0 })
+    // 다른 큐에서 같은 시드로 추천하면 빨리 넘긴 곡은 빠진다 (나머지 붙었던 곡은 나올 수 있다)
+    await addToQueue(me, [1001, 1002], 'replace')
+    const recs = await recommend(me, { seeds: [s.items[1]!.trackId!, s.items[0]!.trackId!], limit: 30 })
+    expect(recs.some((r) => r.trackId === auto[0])).toBe(false)
+  })
+
   test('동시에 두 번 불러도 한 번만 붙인다 (기기 둘이 같이 묻거나, 큐 끝과 곡 경계 요청이 겹칠 때)', async () => {
     const me = await freshUser('auto-race')
     await addToQueue(me, [1001, 1002], 'replace')

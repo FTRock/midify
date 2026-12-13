@@ -29,12 +29,13 @@ import { and, eq, inArray, ne, type SQL, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { sources, tracks } from '../db/schema.ts'
 import { attachKnown, summariesByTrackIds, type TrackSummary } from '../library/tracks.ts'
-import { artistSongs, artistSongsByName, cachedArtistSongs, type ItunesTrack } from '../sources/itunes.ts'
+import { artistSongs, artistSongsByName, cachedArtistSongs, type ItunesTrack, SPARE } from '../sources/itunes.ts'
 import { nameVariants, relatedArtists } from '../sources/ytmusic.ts'
 import { normalize } from '../match/score.ts'
 import type { User } from '../users.ts'
 import { chart, CHART_COUNTRIES, type ChartCountry } from './charts.ts'
 import { allowedFamilies, type Family, familyOf } from './genre.ts'
+import { recentQuickSkips } from './quick-skips.ts'
 import { type RadioHits, radioSongs } from './radio.ts'
 
 export interface Recommendation extends TrackSummary {
@@ -525,7 +526,8 @@ export async function recommend(
     const gotArtist = new Set<number>()
     for (const artistId of artistIds) {
       try {
-        await addRanked(await artistSongs(artistId, 15), 0.9, 'artist', 20)
+        // 창에 여유가 있을 때만 (못 받으면 2-1이 DB 곡으로): 비슷한 아티스트 · 라디오가 DB 밖의 새 곡을 데려오게 몫을 남긴다
+        await addRanked(await artistSongs(artistId, 15, SPARE), 0.9, 'artist', 20)
         gotArtist.add(artistId)
       } catch (e) {
         console.warn('[recommend] artist lookup failed:', e instanceof Error ? e.message : e)
@@ -546,7 +548,8 @@ export async function recommend(
         where (${byId} lower(t.artist) in ${names} or lower(t.alt_artist) in ${names}) and t.id not in ${seeds}
           and not exists (select 1 from plays p where p.user_id = ${user.id} and p.track_id = t.id ${before(sql`p.played_at`)})
         order by t.id desc limit 20`)
-      await addTracks([...rows].map((r, k) => ({ trackId: r.id, pts: 0.9 * (1 - k / 20) })), 'artist', false)
+      // iTunes 인기곡(0.9)보다 낮게: 인기순이 아니고, 시드가 그 아티스트로 이어지면 한 아티스트로만 흘러간다
+      await addTracks([...rows].map((r, k) => ({ trackId: r.id, pts: 0.6 * (1 - k / 20) })), 'artist', false)
     }
 
     // 2') 내가 즐겨 듣는 곡 중 시드 아티스트 곡(artist)·시드와 장르가 같은 곡(similar)
@@ -718,6 +721,8 @@ export async function recommend(
     select distinct track_id from plays
     where user_id = ${user.id} and played_at > ${nowSql} - interval '3 hours' ${before()}`)
   for (const r of recent) excluded.add(r.track_id)
+  // 30초도 안 듣고 넘긴 곡 (기록엔 없어 '안 들은 곡'으로 보인다): 며칠은 다시 추천하지 않는다
+  if (!asOf) for (const id of recentQuickSkips(user.id)) excluded.add(id)
 
   await fillMeta(queueTail)
 

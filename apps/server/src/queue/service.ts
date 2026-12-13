@@ -4,6 +4,7 @@ import { db } from '../db/client.ts'
 import { assets, queues } from '../db/schema.ts'
 import { buildQueuePlaylist, type QueueEntry, type TimelineEntry } from '../hls/playlist.ts'
 import { readTrackPlaylist, segmentUrl } from '../hls/store.ts'
+import { rememberQuickSkip } from '../discover/quick-skips.ts'
 import { ensureWindow } from '../ingest/jobs.ts'
 import { resolveTracks, summariesByTrackIds, type ItemStatus, type TrackSummary } from '../library/tracks.ts'
 import type { User } from '../users.ts'
@@ -304,6 +305,13 @@ async function clearQueueNow(user: User) {
   return stateFor(user)
 }
 
+/**
+ * 커서가 지금 곡에 온 때 (메모리). 30초도 안 돼 다른 곡으로 가면 빨리 넘긴 곡: 클라이언트는 30초 안 된 재생을 기록으로 보내지 않아
+ * 추천엔 안 들은 곡으로 보이고, 자동 재생이 방금 넘긴 곡을 다시 붙였다 (2026-12)
+ */
+const cursorSince = new Map<number, { trackId: number; at: number }>()
+const QUICK_SKIP_MS = 30_000
+
 /** 클라이언트가 지금 어디 듣는지 알려준다 → 이어 듣기 + 다음 곡들 미리 받기 */
 async function setCursorNow(user: User, v: { version: number; index: number; positionSec: number }) {
   const q = await queueFor(user)
@@ -315,7 +323,17 @@ async function setCursorNow(user: User, v: { version: number; index: number; pos
     .where(and(eq(queues.id, q.id), eq(queues.version, v.version)))
     .returning({ id: queues.id })
   if (done.length === 0) return false
-  if (moved) await ensureWindow(q.trackIds, v.index)
+  if (moved) {
+    const now = Date.now()
+    const leaving = q.trackIds[q.cursorIndex]
+    const arriving = q.trackIds[v.index]!
+    const since = cursorSince.get(user.id)
+    if (since && leaving !== undefined && since.trackId === leaving && leaving !== arriving && now - since.at < QUICK_SKIP_MS) {
+      rememberQuickSkip(user.id, leaving)
+    }
+    cursorSince.set(user.id, { trackId: arriving, at: now })
+    await ensureWindow(q.trackIds, v.index)
+  }
   return true
 }
 
