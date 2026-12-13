@@ -99,6 +99,11 @@ export const SONGS: Song[] = [
   // 같은 걸그룹의 리믹스는 매장 분류가 Electronic (아티스트 전체로는 K-Pop)
   { id: 7567, artistId: 61, us: ['Candy Step (Club Remix)', 'Sweet Ribbon'], album: 'Candy Remixes', genre: 'Electronic', ms: 200_000 },
   { id: 7568, artistId: 61, us: ['Ribbon Dance', 'Sweet Ribbon'], album: 'Candy', genre: 'K-Pop', ms: 200_000 },
+  // 들은 곡이 많은 사람의 시드 · 같은 아티스트의 안 들은 곡 · Deezer 라디오에 나오는 아티스트의 DB 곡 (자동 재생 새 곡 비중)
+  { id: 7571, artistId: 63, us: ['Night Engine', 'Neon Drive'], album: 'Engine', genre: 'Electronic', ms: 200_000 },
+  { id: 7572, artistId: 63, us: ['Afterburn', 'Neon Drive'], album: 'Engine', genre: 'Electronic', ms: 200_000 },
+  { id: 7573, artistId: 64, us: ['Ghost Signal', 'Grid Ghost'], album: 'Ghost', genre: 'Electronic', ms: 200_000 },
+  { id: 7574, artistId: 64, us: ['Static Bloom', 'Grid Ghost'], album: 'Ghost', genre: 'Electronic', ms: 200_000 },
   // Deezer 라디오에만 나오는 아티스트 (DB엔 없고 iTunes엔 있다)
   { id: 7550, artistId: 58, us: ['Calling Out', 'Wave Caller'], album: 'Call', genre: 'Hip-Hop/Rap', ms: 200_000 },
   { id: 7551, artistId: 57, us: ['Fresh Air', 'Radio Only'], album: 'Air', genre: 'Hip-Hop/Rap', ms: 200_000 },

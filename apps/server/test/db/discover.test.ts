@@ -441,6 +441,36 @@ describe('추천 신호 (내 기록만)', () => {
     }
   })
 
+  test('자동 재생 새 곡: iTunes가 막혀도 DB의 안 들은 곡(같은 아티스트 · 라디오에 나온 아티스트)으로, 셋 중 들은 곡은 하나까지', async () => {
+    const [seed, mine, ghost1, ghost2, pulse1, pulse2, rhythm] = await ensureTracks([7571, 7572, 7573, 7574, 7564, 7565, 7562])
+    const me = await freshUser('fresh-autoplay')
+    // 들은 곡만 잔뜩: 시드 다음에 Pulse Unit · Rhythm Maker 곡을 늘 이어 들었다
+    for (let d = 2; d <= 8; d++) {
+      const t0 = ago(d)
+      await play(me.id, seed!, { at: t0 })
+      await play(me.id, pulse1!, { prev: seed, at: minutes(t0, 4) })
+      await play(me.id, pulse2!, { prev: pulse1, at: minutes(t0, 8) })
+      await play(me.id, rhythm!, { prev: pulse2, at: minutes(t0, 12) })
+    }
+    // Deezer: 시드 아티스트 라디오에 Grid Ghost의 (DB에 없는) 곡이 나온다 → Grid Ghost의 다른 DB 곡이 후보
+    DEEZER_ARTISTS.push({ id: 900_101, name: 'Neon Drive', nb_fan: 5000 }, { id: 900_102, name: 'Grid Ghost', nb_fan: 3000 })
+    DEEZER_RADIO[900_101] = [{ title: 'Phantom Lane', artist: 'Grid Ghost' }]
+    const heard = new Set([pulse1, pulse2, rhythm])
+    itunesDown.on = true
+    try {
+      const recs = await recommend(me, { seeds: [seed!], exclude: [seed!], limit: 6, familiarMax: 1 / 3 })
+      const top = recs.slice(0, 3)
+      expect(top.filter((r) => heard.has(r.trackId!)).length).toBeLessThanOrEqual(1)
+      expect(recs.find((r) => r.trackId === mine)?.reason).toBe('artist')
+      expect(recs.some((r) => r.trackId === ghost1 || r.trackId === ghost2)).toBe(true)
+      // 비율을 정하지 않으면 (홈 화면) 내 요즘 비율대로: 들은 곡이 더 많을 수 있다
+      const loose = await recommend(me, { seeds: [seed!], exclude: [seed!], limit: 6 })
+      expect(loose.slice(0, 3).filter((r) => heard.has(r.trackId!)).length).toBeGreaterThanOrEqual(top.filter((r) => heard.has(r.trackId!)).length)
+    } finally {
+      itunesDown.on = false
+    }
+  })
+
   test('Deezer 라디오 제목 잇기: feat·prod는 무시, 앞부분이 같으면 같은 곡, 반주·라이브·리믹스는 다른 곡', () => {
     expect(sameTitle('Fresh Air (feat. Somebody)', 'Fresh Air')).toBe(true)
     expect(sameTitle('Enough (prod. APRO)', 'Enough')).toBe(true)

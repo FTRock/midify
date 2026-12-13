@@ -337,6 +337,11 @@ export async function recommend(
      * all(홈 화면): 시드 어느 하나와 가까우면 (최근 들은 곡·좋아요가 섞인 시드라)
      */
     genreFrom?: 'latest' | 'all'
+    /**
+     * 들어 본 곡이 앞쪽에서 넘지 않을 비율의 위쪽 끝 (기본: 내 요즘 새 곡 비율로 50~80%). 자동 재생은 1/3:
+     * 새 곡을 잘 안 듣는 사람이라고 셋 다 들은 곡이면 '들었던 것만 추천한다'가 된다 (2026-12)
+     */
+    familiarMax?: number
   },
 ): Promise<Recommendation[]> {
   const seeds = [...new Set(opts.seeds)].slice(0, 5)
@@ -517,12 +522,31 @@ export async function recommend(
     const artistIds = [
       ...new Set(seeds.map((id) => seedRows.find((r) => r.id === id)?.artistId).filter((a): a is number => !!a)),
     ].slice(0, 2)
+    const gotArtist = new Set<number>()
     for (const artistId of artistIds) {
       try {
         await addRanked(await artistSongs(artistId, 15), 0.9, 'artist', 20)
+        gotArtist.add(artistId)
       } catch (e) {
         console.warn('[recommend] artist lookup failed:', e instanceof Error ? e.message : e)
       }
+    }
+    // 2-1) 같은 아티스트 곡을 iTunes에서 못 받았으면 (한도가 바닥났거나, YouTube 곡이라 아티스트 id가 없으면):
+    //      DB에 있는 그 아티스트 곡 중 내가 안 들은 곡 (요청 0). 이게 없으면 한도가 바닥날 때 후보가 들은 곡뿐이다 (2026-12)
+    const lacking = seeds
+      .slice(0, 2)
+      .map((id) => seedRows.find((r) => r.id === id))
+      .filter((r) => !!r && !(r.artistId && gotArtist.has(r.artistId)))
+    if (lacking.length) {
+      const ids = lacking.map((r) => r!.artistId).filter((a): a is number => !!a)
+      const names = [...new Set(lacking.flatMap((r) => [r!.artist, r!.altArtist]).filter((n): n is string => !!n).map(lowerName))]
+      const byId = ids.length ? sql`t.artist_id in ${ids} or` : sql``
+      const rows = await db.execute<{ id: number }>(sql`
+        select t.id from tracks t
+        where (${byId} lower(t.artist) in ${names} or lower(t.alt_artist) in ${names}) and t.id not in ${seeds}
+          and not exists (select 1 from plays p where p.user_id = ${user.id} and p.track_id = t.id ${before(sql`p.played_at`)})
+        order by t.id desc limit 20`)
+      await addTracks([...rows].map((r, k) => ({ trackId: r.id, pts: 0.9 * (1 - k / 20) })), 'artist', false)
     }
 
     // 2') 내가 즐겨 듣는 곡 중 시드 아티스트 곡(artist)·시드와 장르가 같은 곡(similar)
@@ -548,16 +572,17 @@ export async function recommend(
     const { songs: similarSongs, hadNames, missed } = await similar
     for (const [rank, songs] of similarSongs.entries()) await addRanked(songs.slice(0, 6), 1 - rank * 0.08, 'similar', 12)
 
-    // 3-1) 이름은 아는데 iTunes 곡을 못 받은 비슷한 아티스트 (한도가 바닥났거나 처음 보는 이름이 많을 때): DB에 있는 그 아티스트 곡 (요청 0).
+    // 3-1) 이름은 아는데 iTunes 곡을 못 받은 비슷한 아티스트 (한도가 바닥났거나 처음 보는 이름이 많을 때): DB에 있는 그 아티스트 곡 중
+    // 내가 안 들은 곡 (요청 0. 들은 곡은 2')가 따로 넣는다).
     // 이게 없으면 iTunes가 막힐 때 후보가 내 기록과 차트만 남는다 (2026-12: 리듬 게임 곡 뒤에 차트의 걸그룹 곡)
     if (missed.length && similarSongs.length < SIMILAR_ARTISTS) {
       const names = [...new Set(missed.flatMap((n) => nameVariants(n).map(lowerName)))]
       const notSeed = seedArtists.size ? sql`and (t.artist_id is null or t.artist_id not in ${[...seedArtists]})` : sql``
       const rows = await db.execute<{ id: number; artist: string; alt: string | null }>(sql`
         select t.id, lower(t.artist) as artist, lower(t.alt_artist) as alt from tracks t
-        left join plays p on p.track_id = t.id and p.user_id = ${user.id}
         where (lower(t.artist) in ${names} or lower(t.alt_artist) in ${names}) ${notSeed}
-        group by t.id order by count(p.id) desc, t.id limit 60`)
+          and not exists (select 1 from plays p where p.user_id = ${user.id} and p.track_id = t.id ${before(sql`p.played_at`)})
+        order by t.id desc limit 60`)
       const rankOf = (r: { artist: string; alt: string | null }) =>
         missed.findIndex((n) => nameVariants(n).some((v) => [r.artist, r.alt].includes(lowerName(v))))
       const perName = new Map<number, number>()
@@ -580,6 +605,31 @@ export async function recommend(
         'similar',
         false,
       )
+      // 라디오에 나온 아티스트의 다른 DB 곡 중 내가 안 들은 곡: 무게 큰 아티스트부터 15명, 아티스트마다 2곡 (요청 0).
+      // 비슷한 아티스트 곡이 모자랄 때만 (iTunes로 다 못 받았거나, 비슷한 아티스트를 모를 때): 넉넉할 땐 그 인기곡이 더 맞다
+      // (가상 평가에서 늘 넣으면 새 정답 6.6% → 5.9%)
+      const short = !hadNames || (missed.length > 0 && similarSongs.length < SIMILAR_ARTISTS)
+      if (short && r.sameArtist.length) {
+        const heard = new Set(
+          [
+            ...(await db.execute<{ track_id: number }>(sql`
+              select distinct track_id from plays where user_id = ${user.id} and track_id in ${r.sameArtist.map((x) => x.trackId)} ${before()}`)),
+          ].map((x) => x.track_id),
+        )
+        const byArtist = new Map<string, { trackId: number; weight: number }[]>()
+        for (const x of r.sameArtist) {
+          if (heard.has(x.trackId)) continue
+          const list = byArtist.get(x.artist) ?? []
+          if (list.length < 2) list.push(x)
+          byArtist.set(x.artist, list)
+        }
+        const top = [...byArtist.values()].sort((a, b) => b[0]!.weight - a[0]!.weight).slice(0, 15)
+        await addTracks(
+          top.flatMap((list) => list.map((x, k) => ({ trackId: x.trackId, pts: RADIO_PTS * 0.6 * Math.min(2, x.weight) * (1 - k * 0.3) }))),
+          'similar',
+          false,
+        )
+      }
       const summaries = await attachKnown(r.found.map((f) => f.track))
       summaries.forEach((s, i) => {
         const f = r.found[i]!
@@ -702,7 +752,7 @@ export async function recommend(
     return f
   }
   /** 들어 본 곡이 앞쪽에서 넘지 않을 비율 */
-  const familiarMax = familiarMaxOf(taste?.newRate ?? null)
+  const familiarMax = Math.min(opts.familiarMax ?? 1, familiarMaxOf(taste?.newRate ?? null))
   /** 들어 본 곡 (들었거나 좋아요) */
   const familiar = (c: Scored) => {
     const t = c.s.trackId !== null ? taste?.track.get(c.s.trackId) : undefined
@@ -800,7 +850,7 @@ function radioOf(
     .filter((r) => !!r)
   return radioSongs(recent, { inTime, newTracks: NEW_RADIO_TRACKS }).catch((e) => {
     console.warn('[recommend] radio failed:', e instanceof Error ? e.message : e)
-    return { known: [], found: [], total: 0, radios: 0, asked: 0 }
+    return { known: [], found: [], sameArtist: [], total: 0, radios: 0, asked: 0 }
   })
 }
 

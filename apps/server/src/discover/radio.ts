@@ -33,6 +33,11 @@ export interface RadioHits {
   known: { trackId: number; count: number; pop: number }[]
   /** iTunes에서 찾은 곡 · 라디오에 나온 무게 · 풀 안의 Deezer 인기 */
   found: { track: ItunesTrack; count: number; pop: number }[]
+  /**
+   * DB에 있는, 라디오에 나온 아티스트의 다른 곡 (라디오 곡 자체는 아님) · 그 아티스트가 라디오들에 나온 무게.
+   * iTunes 없이 새 곡 후보를 넓힌다 (한도가 바닥나면 found가 비어서)
+   */
+  sameArtist: { trackId: number; weight: number; artist: string }[]
   /** 후보 풀 크기 (라디오들에 나온 서로 다른 곡, 시드 아티스트 본인 곡 빼고) · 부른 라디오 수 · 이번에 iTunes에 물은 곡 수 */
   total: number
   radios: number
@@ -68,7 +73,7 @@ export async function radioSongs(
     newTracks: number
   },
 ): Promise<RadioHits> {
-  const empty: RadioHits = { known: [], found: [], total: 0, radios: 0, asked: 0 }
+  const empty: RadioHits = { known: [], found: [], sameArtist: [], total: 0, radios: 0, asked: 0 }
   if (!seeds.length) return empty
   // 시드 아티스트 → Deezer 아티스트 → 그 라디오 + 비슷한 아티스트들의 라디오 (같은 아티스트는 한 번)
   const ids = [...new Set((await Promise.all(seeds.map((s) => opts.inTime(deezerArtistId([s.artist, s.altArtist]), null)))).filter((id): id is number => id !== null))]
@@ -120,6 +125,15 @@ export async function radioSongs(
     }
     else if (!row) left.push(i)
   }
+  // 라디오에 나온 아티스트의 다른 DB 곡: 아티스트마다 라디오들에 나온 무게 (같은 이름 표기 중 큰 쪽)
+  const weightOfName = new Map<string, number>()
+  for (const i of items) for (const n of i.names) weightOfName.set(n, (weightOfName.get(n) ?? 0) + i.count)
+  const sameArtist: RadioHits['sameArtist'] = []
+  for (const r of rows) {
+    if (known.has(r.id) || (r.artistId && seedIds.has(r.artistId))) continue
+    const w = Math.max(weightOfName.get(lower(r.artist)) ?? 0, r.altArtist ? (weightOfName.get(lower(r.altArtist)) ?? 0) : 0)
+    if (w > 0) sameArtist.push({ trackId: r.id, weight: w, artist: lower(r.artist) })
+  }
 
   // 2) 이미 알아본 아티스트의 곡 안에서 (요청 0)
   const found = new Map<number, RadioHits['found'][number]>()
@@ -160,6 +174,7 @@ export async function radioSongs(
   return {
     known: [...known].map(([trackId, k]) => ({ trackId, ...k })),
     found: [...found.values()],
+    sameArtist,
     total: items.length,
     radios: radios.filter((r) => r.tracks.length).length,
     asked: ask.length,

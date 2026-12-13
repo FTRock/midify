@@ -50,6 +50,8 @@ async function autofillNow(user: User): Promise<AutofillResult> {
     recent: q.trackIds.slice(-10),
     avoid: recentlyAutoAdded(user.id),
     limit: 6,
+    // 셋 중 들어 본 곡은 하나까지 (새 곡 후보가 있으면)
+    familiarMax: 1 / 3,
   })
   // 받기에 실패한 곡은 저절로 다시 받지 않는다: 붙이면 재생이 그 곡에서 멈춘다
   const usable = recs.filter((r) => r.status !== 'failed')
