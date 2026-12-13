@@ -96,8 +96,6 @@ export const SONGS: Song[] = [
   { id: 7564, artistId: 60, us: ['Grid Line', 'Pulse Unit'], album: 'Grid', genre: 'Electronic', ms: 200_000 },
   { id: 7565, artistId: 60, us: ['Tempo Drift', 'Pulse Unit'], album: 'Grid', genre: 'Electronic', ms: 200_000 },
   { id: 7566, artistId: 61, us: ['Candy Step', 'Sweet Ribbon'], album: 'Candy', genre: 'K-Pop', ms: 200_000 },
-  // 매장 분류는 K-Pop인데 리듬 게임 곡 사이에서 듣는 아티스트 (라벨이 장면과 어긋난 경우)
-  { id: 7567, artistId: 62, us: ['Pixel Heart', 'Arcade Idol'], album: 'Pixel', genre: 'K-Pop', ms: 200_000 },
   // Deezer 라디오에만 나오는 아티스트 (DB엔 없고 iTunes엔 있다)
   { id: 7550, artistId: 58, us: ['Calling Out', 'Wave Caller'], album: 'Call', genre: 'Hip-Hop/Rap', ms: 200_000 },
   { id: 7551, artistId: 57, us: ['Fresh Air', 'Radio Only'], album: 'Air', genre: 'Hip-Hop/Rap', ms: 200_000 },

@@ -61,15 +61,17 @@ export const tuning = {
   fresh: true,
   /**
    * 흐름 관문: 지금 흐름(시드)과 먼 곡(감성 힙합 → 메탈, 리듬 게임 곡 → 걸그룹)은 가까운 후보가 하나도 없을 때 한 곡만.
-   * 내 기록(flow)에서 온 후보도 똑같이 거른다. 가깝다 · 멀다는 scene(내 기록의 장면) → 비슷한 아티스트 · 라디오와 그 이웃 →
-   * 장르 묶음(discover/genre.ts, 아티스트 전체에 가장 많이 붙은 묶음) 순으로 정한다
+   * 내 기록(flow)에서 온 후보도 똑같이 거른다. 멀다 = 장르 묶음(discover/genre.ts, 아티스트 전체에 가장 많이 붙은 묶음)이 멀거나,
+   * scene(내 기록의 장면)이 멀거나
    */
   genreGate: true,
   /**
-   * 장르 관문의 판단을 내 기록의 '장면'으로 (scene): 후보 아티스트를 내가 들은 때 중 시드 아티스트를 들은 때(앞뒤 30분)에 함께 있던 비율.
-   * 그 아티스트를 몇 번 이상 들었으면 이 비율로 가깝다 · 멀다를 정하고, 장르 이름(매장 분류)은 보지 않는다.
-   * 기록이 모자라면 비슷한 아티스트 · Deezer 라디오에서 온 곡과 그 이웃 아티스트는 가깝게, 그 밖은 아티스트 전체의 장르 묶음으로.
-   * 운영 실측 (2026-12, 리듬 게임 곡 시드): Zekk 1.0 · BilliumMoto 0.64 · linear ring 0.65 대 NMIXX 0.23 · 아일릿 0.15 · Hearts2Hearts 0.10
+   * 흐름 관문에 내 기록의 '장면'을 더한다 (scene): 아티스트마다 내가 앞뒤 30분 안에 함께 들은 아티스트들(벡터)을 두고,
+   * 시드 아티스트들과 후보 아티스트가 함께 듣는 아티스트가 얼마나 겹치는지(코사인). 0.3 아래면 장르 이름과 상관없이 먼 곡.
+   * 막기만 한다: 장르가 먼 곡을 장면으로 들이지는 않는다 (전에 힙합 다음에 메탈을 몇 번 들었어도, 자동 재생이 붙인 곡을 그냥 들었어도
+   * 기록엔 남는다. '전에 들었다고 감성 힙합 뒤에 메탈'이 처음 불만이었다). 장르 이름이 없거나 틀린 곡(YouTube 곡 · 리믹스)을 거른다.
+   * 운영 실측 (2026-12, 한 사용자): 카멜리아 시드에 NMIXX 0.21 · 아일릿 0.22 · Hearts2Hearts 0.22, KiiiKiii 시드에 카멜리아 0.21 ·
+   * linear ring 0.16. 같은 장면은 0.35 이상 (리센느 시드에 NMIXX 0.71 · Hearts2Hearts 0.35, 카멜리아 시드에 siqlo 0.66 · linear ring 0.46)
    */
   scene: true,
   /**
@@ -149,43 +151,63 @@ async function genresBySession(userId: number, trackIds: number[], before: (col?
   return out
 }
 
-/** 장면(scene): 그 아티스트를 이만큼은 들었어야 비율을 믿는다 · 시드 아티스트 재생이 이만큼은 있어야 · 이 비율부터 가깝다 */
-const SCENE_MIN_PLAYS = 4
-const SCENE_MIN_ANCHORS = 3
-const SCENE_NEAR = 0.35
+/** 장면(scene): 함께 들은 재생 쌍이 이만큼은 있어야 판단한다 (시드 · 후보) · 이 코사인 아래면 멀다 */
+const SCENE_MIN_SEED_PAIRS = 5
+const SCENE_MIN_PAIRS = 10
+const SCENE_FAR = 0.3
+
+type CoTable = Map<string, Map<string, number>>
+/** 사용자 → 함께 듣기 표. 재생 수 · 마지막 재생이 그대로면 다시 쓴다 (평가처럼 asOf가 있으면 두지 않는다) */
+const coCache = new Map<number, { stamp: string; co: CoTable }>()
 
 /**
- * 아티스트 이름(소문자)마다: 내가 그 아티스트를 들은 횟수 · 그중 시드 아티스트를 들은 때 앞뒤 30분 안에 있던 횟수 (DB만).
- * anchors = 시드 아티스트 재생 수. 자동 재생이 붙인 곡도 기록엔 들은 곡으로 남지만, 비율로 보면 한두 번 섞인 건 묻힌다
+ * 내 기록(최근 1년)의 함께 듣기 표: 아티스트(소문자) → 앞뒤 30분 안에 함께 들은 다른 아티스트 → 재생 쌍 수 (DB만).
+ * 자기 자신 칸은 가장 많이 함께 들은 아티스트만큼: 둘만 이어 듣는 아티스트끼리도 겹치게, 한 아티스트만 몰아 들어도 그 칸이 커지지 않게.
+ * 자동 재생이 붙인 곡도 기록엔 들은 곡으로 남지만(재생 기록에 출처가 없다), 표 전체로 보면 몇 번 섞인 건 묻힌다
  */
-async function sceneStats(
-  userId: number,
-  seedNames: string[],
-  names: string[],
-  before: (col?: SQL) => SQL,
-): Promise<{ anchors: number; byName: Map<string, { total: number; near: number }> }> {
-  const byName = new Map<string, { total: number; near: number }>()
-  if (!seedNames.length) return { anchors: 0, byName }
-  const [{ n: anchors } = { n: 0 }] = await db.execute<{ n: number }>(sql`
-    select count(*)::int as n from plays p join tracks t on t.id = p.track_id
-    where p.user_id = ${userId} ${before(sql`p.played_at`)} and (lower(t.artist) in ${seedNames} or lower(t.alt_artist) in ${seedNames})`)
-  if (anchors < SCENE_MIN_ANCHORS || !names.length) return { anchors, byName }
-  const rows = await db.execute<{ name: string; total: number; near: number }>(sql`
-    with sp as (
-      select p.played_at from plays p join tracks t on t.id = p.track_id
-      where p.user_id = ${userId} ${before(sql`p.played_at`)} and (lower(t.artist) in ${seedNames} or lower(t.alt_artist) in ${seedNames})
-    ), cp as (
-      select p.id, p.played_at, x.name from plays p join tracks t on t.id = p.track_id
-      cross join lateral (values (lower(t.artist)), (lower(t.alt_artist))) as x(name)
-      where p.user_id = ${userId} ${before(sql`p.played_at`)} and x.name in ${names}
-    )
-    select cp.name, count(distinct cp.id)::int as total,
-      count(distinct cp.id) filter (where exists (
-        select 1 from sp where sp.played_at between cp.played_at - interval '30 minutes' and cp.played_at + interval '30 minutes'
-          and sp.played_at <> cp.played_at))::int as near
-    from cp group by cp.name`)
-  for (const r of rows) byName.set(r.name, { total: r.total, near: r.near })
-  return { anchors, byName }
+async function coListening(userId: number, asOf: string | undefined, before: (col?: SQL) => SQL): Promise<CoTable> {
+  const since = asOf ? sql`${asOf}::timestamptz - interval '365 days'` : sql`now() - interval '365 days'`
+  let stamp = ''
+  if (!asOf) {
+    const [r] = await db.execute<{ n: number; last: number | null }>(sql`
+      select count(*)::int as n, max(id) as last from plays where user_id = ${userId} and played_at > ${since}`)
+    stamp = `${r?.n}|${r?.last}`
+    const hit = coCache.get(userId)
+    if (hit && hit.stamp === stamp) return hit.co
+  }
+  const pairs = await db.execute<{ a: string; b: string; n: number }>(sql`
+    select lower(ta.artist) as a, lower(tb.artist) as b, count(*)::int as n
+    from plays p join tracks ta on ta.id = p.track_id
+    join plays q on q.user_id = p.user_id and q.played_at > p.played_at and q.played_at <= p.played_at + interval '30 minutes'
+    join tracks tb on tb.id = q.track_id
+    where p.user_id = ${userId} and p.played_at > ${since} ${before(sql`p.played_at`)} ${before(sql`q.played_at`)}
+      and lower(ta.artist) <> lower(tb.artist)
+    group by 1, 2`)
+  const co: CoTable = new Map()
+  const bump = (a: string, b: string, n: number) => {
+    const m = co.get(a) ?? new Map<string, number>()
+    m.set(b, (m.get(b) ?? 0) + n)
+    co.set(a, m)
+  }
+  for (const r of pairs) {
+    bump(r.a, r.b, r.n)
+    bump(r.b, r.a, r.n)
+  }
+  for (const [a, m] of co) m.set(a, Math.max(...m.values()))
+  if (!asOf) {
+    coCache.delete(userId)
+    if (coCache.size >= 500) coCache.delete(coCache.keys().next().value!)
+    coCache.set(userId, { stamp, co })
+  }
+  return co
+}
+
+const massOf = (m: Map<string, number>) => [...m.values()].reduce((a, v) => a + v, 0)
+const lengthOf = (m: Map<string, number>) => Math.sqrt([...m.values()].reduce((a, v) => a + v * v, 0)) || 1
+const cosine = (a: Map<string, number>, b: Map<string, number>) => {
+  let dot = 0
+  for (const [k, v] of a) dot += v * (b.get(k) ?? 0)
+  return dot / lengthOf(a) / lengthOf(b)
 }
 
 interface Scored {
@@ -203,8 +225,6 @@ interface Scored {
   alt: string | null
   /** 관문 · context가 볼 장르: 아티스트 전체에 가장 많이 붙은 묶음 → 곡 장르 → 함께 들은 곡 */
   gate: string | null
-  /** 비슷한 아티스트 · Deezer 라디오에서 온 후보 (지금 흐름의 이웃이라는 바깥 근거가 있다) */
-  ext: boolean
 }
 
 /**
@@ -464,43 +484,45 @@ export async function recommend(
    */
   const contextFactor = (c: Scored) => {
     if (!tuning.context) return 1
-    const s = sceneOf(c)
-    if (s) return s === 'near' ? 1.15 : 0.6
+    if (sceneFar(c)) return 0.6
     if (!near) return 1
-    if (inHood(c)) return 1.15
     return !familyOf(c.gate) ? 0.85 : sameGenre(c.gate) ? 1.15 : farGenre(c.gate) ? 0.6 : 0.85
   }
 
-  // 장면 (scene): 시드 아티스트 이름들 · 후보 아티스트마다 비율 (fillScene이 채운다)
-  const seedNames = [...new Set(seedRows.flatMap((r) => [r.artist, r.altArtist]).filter((n): n is string => !!n).map(lowerName))]
-  const scene = new Map<string, { total: number; near: number }>()
-  const asked = new Set<string>()
-  let anchors = 0
+  // 장면 (scene): 내 함께 듣기 표에서 시드 아티스트들의 벡터 (fillScene이 채운다)
+  const variantsOf = (names: (string | null | undefined)[]) =>
+    new Set(names.filter((n): n is string => !!n).flatMap((n) => nameVariants(n).map(normalize)).filter(Boolean))
+  const seedIds = variantsOf(seedRows.flatMap((r) => [r.artist, r.altArtist]))
+  let co: CoTable | null = null
+  const seedVec = new Map<string, number>()
   const namesOfCand = (c: Scored) => [c.s.artist, c.alt].filter((n): n is string => !!n).map(lowerName)
-  /** 내 기록으로 본 이 후보 아티스트: 지금 흐름의 장면에 가깝다 · 멀다 · 모른다(기록이 모자람) */
-  const sceneOf = (c: Scored): 'near' | 'far' | null => {
-    if (!tuning.scene || anchors < SCENE_MIN_ANCHORS) return null
-    const names = namesOfCand(c)
-    if (names.some((n) => seedNames.includes(n))) return 'near'
-    const best = names.map((n) => scene.get(n)).filter((x) => !!x).sort((a, b) => b.total - a.total)[0]
-    if (!best || best.total < SCENE_MIN_PLAYS) return null
-    return best.near / (best.total + 1) >= SCENE_NEAR ? 'near' : 'far'
+  /** 내 기록으로 보면 이 후보 아티스트는 지금 흐름과 다른 장면이다 (기록이 모자라면 아니다) */
+  const sceneFar = (c: Scored): boolean => {
+    if (!tuning.scene || !co || massOf(seedVec) === 0) return false
+    if ([...variantsOf([c.s.artist, c.alt])].some((n) => seedIds.has(n))) return false
+    const v = namesOfCand(c)
+      .map((n) => co!.get(n))
+      .filter((m) => !!m)
+      .sort((a, b) => massOf(b) - massOf(a))[0]
+    if (!v || massOf(v) < SCENE_MIN_PAIRS) return false
+    return cosine(seedVec, v) < SCENE_FAR
   }
   const fillScene = async () => {
-    if (!tuning.scene || !seedNames.length) return
-    const want = [...new Set([...acc.values()].flatMap(namesOfCand))].filter((n) => !asked.has(n) && !seedNames.includes(n))
-    if (!want.length && asked.size) return
-    for (const n of want) asked.add(n)
-    const r = await sceneStats(user.id, seedNames, want, before)
-    anchors = r.anchors
-    for (const [n, v] of r.byName) scene.set(n, v)
+    if (!tuning.scene || co || !seedRows.length) return
+    co = await coListening(user.id, asOf, before)
+    let pairs = 0
+    for (const r of seedRows) {
+      for (const n of new Set([r.artist, r.altArtist].filter((x): x is string => !!x).map(lowerName))) {
+        const m = co.get(n)
+        if (!m) continue
+        pairs += massOf(m)
+        const len = lengthOf(m)
+        for (const [k, v] of m) seedVec.set(k, (seedVec.get(k) ?? 0) + v / len)
+      }
+    }
+    // 시드를 거의 다른 곡 없이만 들었으면 장면을 모른다 (막지 않음)
+    if (pairs < SCENE_MIN_SEED_PAIRS) seedVec.clear()
   }
-  /** 지금 흐름의 아티스트 이웃: 시드 영상의 YouTube Music 비슷한 아티스트 · Deezer 비슷한 아티스트 · 그 라디오에 나온 아티스트 */
-  const hood = new Set<string>()
-  const addHood = (names: string[]) => {
-    for (const n of names) for (const v of nameVariants(n)) hood.add(normalize(v))
-  }
-  const inHood = (c: Scored) => namesOfCand(c).some((n) => nameVariants(n).some((v) => hood.has(normalize(v))))
   const useTaste = tuning.profile || tuning.skips || tuning.familiar || tuning.mix
   // 취향은 다른 재료와 같이 출발시킨다. 실패하면 취향 없이 (점수에 곱하지 않음)
   const tasteP = useTaste
@@ -518,9 +540,8 @@ export async function recommend(
     meta: Partial<Pick<Scored, 'artistId' | 'genre' | 'released'>> = {},
     fromHistory = false,
   ) => {
-    const cur = acc.get(s.itunesId) ?? { s, score: 0, reason, best: 0, artistId: null, genre: null, released: null, hist: 0, alt: null, gate: null, ext: false }
+    const cur = acc.get(s.itunesId) ?? { s, score: 0, reason, best: 0, artistId: null, genre: null, released: null, hist: 0, alt: null, gate: null }
     cur.score += pts
-    if (reason === 'similar' && pts > 0) cur.ext = true
     if (fromHistory) cur.hist += pts
     if (pts > cur.best) {
       cur.best = pts
@@ -628,8 +649,7 @@ export async function recommend(
     }
 
     // 3) 비슷한 아티스트: 순위가 높은 아티스트일수록, 그 아티스트의 인기곡일수록
-    const { songs: similarSongs, hadNames, missed, names: similarNames } = await similar
-    addHood(similarNames)
+    const { songs: similarSongs, hadNames, missed } = await similar
     for (const [rank, songs] of similarSongs.entries()) await addRanked(songs.slice(0, 6), 1 - rank * 0.08, 'similar', 12)
 
     // 3-1) 이름은 아는데 iTunes 곡을 못 받은 비슷한 아티스트 (한도가 바닥났거나 처음 보는 이름이 많을 때): DB에 있는 그 아티스트 곡 (요청 0).
@@ -659,7 +679,6 @@ export async function recommend(
     // 3'') Deezer 아티스트 라디오: 시드 아티스트를 듣는 사람들이 함께 듣는 곡 (두 시드 라디오에 다 나오면 위로)
     if (radio) {
       const r = await radio
-      addHood(r.artists)
       await addTracks(
         r.known.map((k) => ({ trackId: k.trackId, pts: radioPts(k) })),
         'similar',
@@ -729,15 +748,12 @@ export async function recommend(
     })
   }
   /**
-   * 관문에 걸리는 후보 (가까운 후보가 하나도 없을 때만): 내 기록의 장면이 먼저, 기록이 모자라면 바깥 근거(비슷한 아티스트 · 라디오 ·
-   * 그 이웃), 그것도 없으면 장르 묶음. 장르 이름은 매장 분류라 틀릴 수 있어 마지막에만 (2026-12)
+   * 관문에 걸리는 후보 (가까운 후보가 하나도 없을 때만): 장르 묶음이 멀거나, 내 기록의 장면이 멀거나.
+   * 장르 이름은 매장 분류라 없거나 틀릴 수 있어서 (리듬 게임 곡은 Instrumental, 걸그룹 리믹스는 Electronic, YouTube 곡은 없음) 장면으로도 본다 (2026-12)
    */
   const isFar = (c: Scored) => {
     if (!tuning.genreGate) return false
-    const s = sceneOf(c)
-    if (s) return s === 'far'
-    if (c.ext || inHood(c)) return false
-    return !!allowed && farGenre(c.gate)
+    return sceneFar(c) || (!!allowed && farGenre(c.gate))
   }
   if (tuning.genreGate) await fillMeta()
 
@@ -806,7 +822,7 @@ export async function recommend(
    */
   const goodNew = (c: Scored) => {
     if (familiar(c) || c.reason === 'chart' || isFar(c)) return false
-    if (sceneOf(c) !== 'near' && c.gate && seedGenres.size && !sameGenre(c.gate)) return false
+    if (c.gate && seedGenres.size && !sameGenre(c.gate)) return false
     const t = c.s.trackId !== null ? taste?.track.get(c.s.trackId) : undefined
     return !t || t.neg === 0
   }
@@ -892,7 +908,7 @@ function radioOf(
     .filter((r) => !!r)
   return radioSongs(recent, { inTime, newTracks: NEW_RADIO_TRACKS }).catch((e) => {
     console.warn('[recommend] radio failed:', e instanceof Error ? e.message : e)
-    return { known: [], found: [], artists: [], total: 0, radios: 0, asked: 0 }
+    return { known: [], found: [], total: 0, radios: 0, asked: 0 }
   })
 }
 
@@ -904,7 +920,7 @@ async function similarArtistSongs(
   seeds: number[],
   seedRows: { id: number; artistId: number | null; artist: string; videoId: string | null }[],
   seedArtists: Set<number>,
-): Promise<{ songs: ItunesTrack[][]; hadNames: boolean; missed: string[]; names: string[] }> {
+): Promise<{ songs: ItunesTrack[][]; hadNames: boolean; missed: string[] }> {
   const deadline = Date.now() + SIMILAR_BUDGET_MS
   const inTime = <T>(p: Promise<T>, fallback: T): Promise<T> =>
     Promise.race([
@@ -957,7 +973,7 @@ async function similarArtistSongs(
   const lists = await Promise.all(seedsInOrder.map(namesOf))
   const names: string[] = []
   for (let i = 0; i < 10; i++) for (const l of lists) if (l[i] && !names.includes(l[i]!)) names.push(l[i]!)
-  if (!names.length) return { songs: [], hadNames: false, missed: [], names: [] }
+  if (!names.length) return { songs: [], hadNames: false, missed: [] }
   const picked = names.slice(0, SIMILAR_ARTISTS + 2) // 시드 본인·못 찾는 이름이 섞일 수 있어 조금 넉넉히
 
   // 이름 → 그 아티스트의 곡. 처음 보는 이름은 iTunes 요청이 2회 들어서 한 번에 NEW_ARTISTS명까지만 새로 묻는다
@@ -994,5 +1010,5 @@ async function similarArtistSongs(
   }
   // 곡을 못 받은 이름 (시드 본인일 수도 있다: 쓰는 쪽에서 시드 아티스트는 뺀다)
   const missed = picked.filter((_, i) => !found[i])
-  return { songs: out, hadNames: true, missed, names }
+  return { songs: out, hadNames: true, missed }
 }
