@@ -205,12 +205,23 @@ export function Reveal<T>(p: {
   return view
 }
 
-/** 그림이 늦게 오면 살짝 또렷해지게 (캐시에 있어 바로 뜨는 그림은 그대로). img의 ref로 */
+/** 이번에 한 번 받은 그림 주소 (캐시에 있다) */
+const loadedArt = new Set<string>()
+/** 미리 받아 둔 그림도 받은 것으로 친다 (components/Artwork.tsx warmArt) */
+export const markArtLoaded = (src: string) => void loadedArt.add(src)
+
+/**
+ * 그림이 늦게 오면 살짝 또렷해지게 (캐시에 있어 바로 뜨는 그림은 그대로). img의 ref로.
+ * 지연 로딩(loading=lazy) 그림은 캐시에 있어도 붙는 순간엔 complete가 아니다 → 이번에 이미 받은 주소면 숨기지 않는다
+ * (탭을 다시 열 때 그림들이 한꺼번에 흐려졌다 돌아오지 않게: 스와이프 미리보기를 걷는 순간 화면이 깜빡였다)
+ */
 export function revealOnLoad(img: HTMLImageElement) {
   queueMicrotask(() => {
-    if (img.complete || reduced()) return
+    if (img.complete) return void loadedArt.add(img.src)
+    if (reduced() || loadedArt.has(img.src)) return
     img.style.opacity = '0'
     const show = () => {
+      loadedArt.add(img.src)
       if (!play(img, { opacity: [0, 1] })) img.style.opacity = ''
     }
     img.addEventListener('load', show, { once: true })

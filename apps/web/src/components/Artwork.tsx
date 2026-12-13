@@ -1,6 +1,6 @@
 import Disc3 from 'lucide-solid/icons/disc-3'
 import { batch, createEffect, createSignal, For, on, Show } from 'solid-js'
-import { EASE, fadeAway, play, revealOnLoad, swapMotion } from '../lib/motion.ts'
+import { EASE, fadeAway, markArtLoaded, play, revealOnLoad, swapMotion } from '../lib/motion.ts'
 import { offline } from '../lib/net.ts'
 
 /** YouTube 곡의 아트 = 영상 썸네일 (서버 sources/youtube-song.ts). 작은 자리엔 320x180(mqdefault)이면 충분 */
@@ -24,6 +24,7 @@ export function warmArt(urls: (string | null | undefined)[], size: number) {
     warmed.add(src)
     const img = new Image()
     img.decoding = 'async'
+    img.onload = () => markArtLoaded(img.src) // 화면에 붙을 때 흐렸다 드러내지 않게 (lib/motion.ts revealOnLoad)
     img.src = src
   }
 }

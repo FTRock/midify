@@ -6,6 +6,7 @@
  * - 지금 탭을 다시 누르면 맨 위로 (이미 맨 위인 검색 탭이면 검색창에 커서).
  * - 탭 화면에선 좌우로 밀어 옆 탭으로 (lib/gestures.ts installTabSwipe). 미는 동안 옆 탭이 마지막으로 본 모습 그대로
  *   (떠날 때 찍어 둔 화면 복사본) 따라 들어오고, 옆 탭 데이터는 미리 받아 둔다 → 넘어가면 바로 그려진다.
+ *   손을 떼면 지금 화면도 복사본으로 바꿔 끼워 빠져나가게 하고, 그동안 본문 밑에서 진짜 화면을 그린다 (buildGhost).
  */
 import { createSignal } from 'solid-js'
 import { go, inTransit, isTab, TABS, type Tab, tabOf as treeTabOf } from './nav.ts'
@@ -112,6 +113,38 @@ function capture(tab: Tab) {
   if (shot) shots.set(tab, shot)
 }
 
+/** 스와이프가 떠나는 탭 화면을 빠져나가는 복사본으로 이미 찍어 뒀다 (buildGhost): 곧 올 화면 바뀜에서 다시 찍지 않는다 */
+let captured: string | null = null
+
+/** 본문(#main) 자리와 크기. 옆으로 밀고 있는 중이어도 밀기 전 자리 */
+function mainRect(el: HTMLElement) {
+  const r = el.getBoundingClientRect()
+  const t = getComputedStyle(el).transform
+  const dx = t && t !== 'none' ? new DOMMatrixReadOnly(t).m41 : 0
+  return { left: r.left - dx, top: r.top, width: r.width, height: r.height }
+}
+
+/** 본문과 같은 자리·크기의 고정된 상자 (보이기만 하는 그림). x만큼 옆으로 밀린 채 */
+function coverBox(el: HTMLElement, x: number) {
+  const r = mainRect(el)
+  const box = document.createElement('div')
+  box.setAttribute('aria-hidden', 'true')
+  box.inert = true
+  box.className = 'pt-safe bg-bg'
+  Object.assign(box.style, {
+    position: 'fixed',
+    left: `${r.left}px`,
+    top: `${r.top}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+    overflow: 'hidden',
+    zIndex: '20',
+    pointerEvents: 'none',
+    transform: `translateX(${x}px)`,
+  })
+  return box
+}
+
 const TITLE: Record<Tab, string> = { '/': '홈', '/search': '검색', '/trending': '트렌딩', '/library': '보관함' }
 
 /** 아직 안 가 본 탭: 제목 + 뼈대 (넘어가면 미리 받아 둔 데이터로 바로 채워진다) */
@@ -131,27 +164,34 @@ export function buildPeek(dir: 1 | -1): HTMLElement | null {
   const t = neighborTab(dir)
   const el = main()
   if (!t || !el) return null
-  const r = el.getBoundingClientRect()
-  const box = document.createElement('div')
-  box.setAttribute('aria-hidden', 'true')
-  box.inert = true
-  box.className = 'pt-safe bg-bg'
-  Object.assign(box.style, {
-    position: 'fixed',
-    left: `${r.left}px`,
-    top: `${r.top}px`,
-    width: `${r.width}px`,
-    height: `${r.height}px`,
-    overflow: 'hidden',
-    zIndex: '20',
-    pointerEvents: 'none',
-    transform: `translateX(${dir * r.width}px)`,
-  })
+  const box = coverBox(el, dir * el.offsetWidth)
   const shot = shots.get(t)
   if (shot) box.appendChild(shot.node.cloneNode(true))
   else box.innerHTML = placeholder(t)
   document.body.appendChild(box)
   if (shot) box.scrollTop = shot.top
+  return box
+}
+
+/**
+ * 스와이프로 떠나는 지금 화면의 복사본: 본문 대신 마저 빠져나간다 (x: 지금 밀려 있는 만큼).
+ * 그동안 본문은 복사본·옆 탭 미리보기 밑에서 새 화면을 그린다 (lib/gestures.ts installTabSwipe).
+ * 찍은 건 이 탭의 미리보기로도 둔다: 곧 올 화면 바뀜에서 같은 걸 또 찍지 않게
+ */
+export function buildGhost(x: number): HTMLElement | null {
+  const el = main()
+  const shot = snapshotMain()
+  if (!el || !shot) return null
+  const path = router?.state.location.pathname
+  if (path && isTab(path) && shownTab(el) === path) {
+    shots.set(path, shot)
+    captured = path
+  }
+  const box = coverBox(el, x)
+  box.dataset.swipeGhost = ''
+  box.appendChild(shot.node) // 미리보기로 쓸 땐 늘 복사해서 쓰므로 같은 걸 붙여도 된다
+  document.body.appendChild(box)
+  box.scrollTop = shot.top
   return box
 }
 
@@ -185,9 +225,11 @@ export function installTabs(r: unknown) {
     const from = e.fromLocation.pathname
     // 주소가 아니라 실제로 그려진 화면 기준: 새 화면이 뜨자마자 주소를 고치면(검색어 되살리기) from은 아직 옛 탭인데
     // 화면은 이미 새 탭이다 → 옛 탭 자리에 새 화면을 찍거나 스크롤을 덮어쓰지 않게
+    const fresh = captured === from
+    captured = null
     if (isTab(from) && shownTab(el) !== from) return
     scrolls.set(from, el.scrollTop)
-    if (isTab(from)) capture(from)
+    if (isTab(from) && !fresh) capture(from)
   })
   router.subscribe('onResolved', (e) => {
     // 다른 가지로 가는 중간 칸(되돌아간 자리)은 건너뛴다: 마지막 칸에서 스크롤·기다림을 푼다
@@ -221,11 +263,19 @@ export function goTab(t: Tab): Promise<void> {
     return Promise.resolve()
   }
   restoreNext = true
+  // 탭 바 강조는 바로: 새 화면이 다 그려질 때(onResolved)까지 기다리지 않는다
+  setActive(t)
   return new Promise<void>((resolve) => {
     settled?.() // 앞선 이동을 기다리던 쪽은 놓아준다
     settled = resolve
     go(t) // 휴대폰: 기록을 트리 사슬과 맞춰 이동 (탭의 부모는 홈. lib/nav.ts)
-    setTimeout(() => settled === resolve && ((settled = null), resolve()), 1500) // 혹시 화면이 안 바뀌어도 멈추지 않게
+    // 혹시 화면이 안 바뀌어도 멈추지 않게 (미리 바꾼 탭 바 강조도 지금 화면에 다시 맞춘다)
+    setTimeout(() => {
+      if (settled !== resolve) return
+      settled = null
+      if (router) setActive((cur) => tabOf(router!.state.location.pathname, cur))
+      resolve()
+    }, 1500)
   })
 }
 

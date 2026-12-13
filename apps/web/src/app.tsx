@@ -20,7 +20,7 @@ import { installShortcuts } from './lib/keys.ts'
 import { DUR, fx, pageIn, play, Reveal, skipNextPage } from './lib/motion.ts'
 import { canGoUp, go, goUp, inTransit, installNav, legacyPath, nodesOf, titleOf, topOf } from './lib/nav.ts'
 import { installNowSheet, openNow } from './lib/nowSheet.ts'
-import { buildPeek, goTab, installTabs, isTab, neighborTab } from './lib/tabs.ts'
+import { buildGhost, buildPeek, goTab, installTabs, isTab, neighborTab } from './lib/tabs.ts'
 import { announce, announcement, panel, setPanel } from './lib/ui.ts'
 import { installVolume } from './lib/volume.ts'
 import { engine, fx as soundFx } from './player/store.ts'
@@ -270,6 +270,7 @@ installTabSwipe({
     innerWidth < 768 && isTab(router.state.location.pathname) && !document.querySelector('[role="menu"], [role="dialog"][aria-modal="true"]'),
   neighbor: neighborTab,
   peek: buildPeek,
+  ghost: buildGhost,
   go: (dir) => {
     const t = neighborTab(dir)
     if (t) skipNextPage() // 옆 탭은 이미 손가락을 따라 들어왔다

@@ -213,6 +213,8 @@ export function installTabSwipe(opts: {
   neighbor: (dir: 1 | -1) => unknown
   /** 옆 탭 미리보기를 만들어 붙인다 (target과 같은 자리·크기) */
   peek: (dir: 1 | -1) => HTMLElement | null
+  /** 지금 화면의 복사본을 만들어 붙인다 (target과 같은 자리·크기, x만큼 밀린 채): 손을 뗀 뒤 target 대신 빠져나간다 */
+  ghost?: (x: number) => HTMLElement | null
   /** 탭을 바꾸고, 새 화면이 다 그려지면(스크롤까지) 끝나는 약속 */
   go: (dir: 1 | -1) => Promise<unknown>
 }) {
@@ -237,6 +239,35 @@ export function installTabSwipe(opts: {
     peekDir = 0
   }
   const after = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const frame = () => new Promise((r) => requestAnimationFrame(r))
+
+  /**
+   * 빠져나가던 target을 그 자리의 복사본으로 바꿔 끼운다: 복사본이 target과 같은 시각·곡선으로 마저 빠져나가고,
+   * target은 복사본·옆 탭 미리보기 밑(제자리)으로 숨는다. 바꿔 끼울 수 없으면(움직임을 못 찾음 등) null
+   */
+  const handOff = async (from: number, to: number, ms: number) => {
+    if (!el || !opts.ghost || typeof el.getAnimations !== 'function') return null
+    const find = () => el?.getAnimations().find((a) => (a as CSSTransition).transitionProperty === 'transform' && a.playState === 'running')
+    // 움직임이 합성 단계에서 실제로 출발해야 출발 시각(startTime)이 정해진다 (크롬은 보통 2~3프레임 뒤). 그때까지 기다린다
+    let slide = find()
+    for (let i = 0; i < 6 && slide && slide.startTime == null; i++) {
+      await frame()
+      slide = find()
+    }
+    // 무거운 일(복사본·새 화면)은 프레임 콜백 밖에서: 이번 프레임은 제때 넘겨주고 그다음에 바쁘다
+    await new Promise((r) => setTimeout(r))
+    slide = find()
+    const t = document.timeline.currentTime
+    if (!slide || slide.startTime == null || typeof t !== 'number' || t - Number(slide.startTime) > ms - 32) return null // 거의 다 갔으면 그냥 둔다
+    const g = opts.ghost(from)
+    if (!g) return null
+    const a = g.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], { duration: ms, easing: release, fill: 'forwards' })
+    a.startTime = slide.startTime // 같은 출발 시각: 한 장처럼 이어서 간다
+    move(el, 0)
+    // 덮개(복사본·미리보기)는 터치를 그냥 통과시킨다: 밑에서 그려지는 중인 본문이 눌리지 않게
+    el.style.pointerEvents = 'none'
+    return g
+  }
 
   document.addEventListener(
     'touchstart',
@@ -313,15 +344,24 @@ export function installTabSwipe(opts: {
     }
     state = 'settling'
     const ms = Math.round(Math.min(260, Math.max(140, ((w - Math.abs(dx)) / Math.max(v, 0.6)) * 0.9)))
+    const from = dx
     move(el, -dir * w, ms)
     move(peek, 0, ms)
-    await after(ms)
-    // 미리보기가 그 자리를 덮고 있는 동안 진짜 화면으로 바꾼다 → 다 그려지면 미리보기를 걷는다
     const shown = peek
     peek = null
     peekDir = 0
-    await opts.go(dir)
+    const slid = after(ms)
+    // 새 화면 그리기(마운트·레이아웃)는 무겁다: 다 밀고 나서 하면 그만큼 화면이 멈춘 채 손가락도 안 먹었다.
+    // 그래서 미는 동안 한다. 움직임이 합성 단계로 넘어간 뒤 지금 화면을 복사본으로 바꿔 끼우고 바로 화면을 바꾼다:
+    // transform 움직임은 메인 스레드가 바빠도 끊기지 않고, 본문은 복사본·미리보기 밑에서 그려진다
+    await frame()
+    const ghost = await handOff(from, -dir * w, ms)
+    if (!ghost) await slid // 바꿔 끼우지 못했으면 예전처럼: 본문이 다 빠져나간 뒤에 바꾼다
+    await Promise.all([slid, opts.go(dir)])
+    ghost?.remove()
+    if (el) el.style.pointerEvents = ''
     move(el, 0)
+    // 진짜 화면이 다 그려졌다 → 덮고 있던 미리보기를 걷는다
     if (shown) {
       shown.style.transition = `opacity 140ms ${css(EASE.exit)}`
       shown.style.opacity = '0'
