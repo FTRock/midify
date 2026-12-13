@@ -10,6 +10,9 @@ describe('장르 묶음', () => {
     for (const g of ['Hardcore', 'Garage', 'Techno']) expect(familyOf(g)).toBe('electronic')
     expect(familyOf('Punk')).toBe('rock')
     expect(familyOf('Christmas: Pop')).toBe('holiday')
+    // US 카탈로그의 Dance는 EDM, KR 스토어의 '댄스'는 K-Pop 댄스곡
+    expect(familyOf('Dance')).toBe('electronic')
+    expect(familyOf('댄스')).toBe('kpop')
     expect(familyOf('K-Pop')).toBe('kpop')
     expect(familyOf('Pop')).toBe('pop')
   })
@@ -18,15 +21,22 @@ describe('장르 묶음', () => {
     expect(familyOf(null)).toBeNull()
     expect(familyOf('')).toBeNull()
     expect(familyOf('Something New')).toBeNull()
+    // 형식이지 장르가 아닌 이름: 리듬 게임 곡(Camellia)도 Instrumental이다
+    for (const g of ['Instrumental', 'Soundtrack', 'TV Soundtrack', 'Original Score']) expect(familyOf(g)).toBeNull()
     expect(allowedFamilies([])).toBeNull()
   })
 
-  test('가까운 묶음은 서로 그렇다', () => {
+  test('이어 들을 만한 묶음은 한쪽 방향: K-Pop 다음 전자음악은 되지만 전자음악 다음 K-Pop은 아니다', () => {
     expect(closeTo('hiphop').has('rnb')).toBe(true)
     expect(closeTo('rnb').has('hiphop')).toBe(true)
     expect(closeTo('metal').has('rock')).toBe(true)
     expect(closeTo('hiphop').has('rock')).toBe(false)
     expect(closeTo('hiphop').has('metal')).toBe(false)
+    expect(closeTo('pop').has('electronic')).toBe(true)
+    expect(closeTo('electronic').has('kpop')).toBe(false)
+    expect(closeTo('electronic').has('pop')).toBe(false)
+    // 리듬 게임 곡(전자음악)을 듣는 중: 걸그룹 K-Pop은 안 된다
+    expect(allowedFamilies(['electronic', 'electronic', 'electronic'])!.has('kpop')).toBe(false)
   })
 
   test('자동 재생: 최근 시드 셋 모두와 가까운 묶음만, 가장 최근 곡의 묶음은 늘', () => {

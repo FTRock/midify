@@ -89,6 +89,13 @@ export const SONGS: Song[] = [
   { id: 7522, artistId: 42, us: ['Moon Talk', 'Quiet Bars'], album: 'Moon', genre: '힙합/랩', ms: 200_000 },
   { id: 7523, artistId: 43, us: ['Iron Storm', 'Steel Choir'], album: 'Iron', genre: 'Metal', ms: 200_000 },
   { id: 7524, artistId: 44, us: ['Garage Anthem', 'Loud Room'], album: 'Garage', genre: 'Rock', ms: 200_000 },
+  // 리듬 게임 곡: 시드는 iTunes에서 Instrumental (형식 이름), 같은 아티스트 다른 곡은 Electronic · Dance
+  { id: 7561, artistId: 59, us: ['Core Rush', 'Rhythm Maker'], album: 'Core', genre: 'Instrumental', ms: 200_000 },
+  { id: 7562, artistId: 59, us: ['Bit Storm', 'Rhythm Maker'], album: 'Core', genre: 'Electronic', ms: 200_000 },
+  { id: 7563, artistId: 59, us: ['Neon Run', 'Rhythm Maker'], album: 'Core', genre: 'Dance', ms: 200_000 },
+  { id: 7564, artistId: 60, us: ['Grid Line', 'Pulse Unit'], album: 'Grid', genre: 'Electronic', ms: 200_000 },
+  { id: 7565, artistId: 60, us: ['Tempo Drift', 'Pulse Unit'], album: 'Grid', genre: 'Electronic', ms: 200_000 },
+  { id: 7566, artistId: 61, us: ['Candy Step', 'Sweet Ribbon'], album: 'Candy', genre: 'K-Pop', ms: 200_000 },
   // Deezer 라디오에만 나오는 아티스트 (DB엔 없고 iTunes엔 있다)
   { id: 7550, artistId: 58, us: ['Calling Out', 'Wave Caller'], album: 'Call', genre: 'Hip-Hop/Rap', ms: 200_000 },
   { id: 7551, artistId: 57, us: ['Fresh Air', 'Radio Only'], album: 'Air', genre: 'Hip-Hop/Rap', ms: 200_000 },
@@ -115,6 +122,8 @@ export const CHARTS: Record<string, number[]> = {
 
 /** 실제 RSS처럼 가끔 504(fail만큼, 그다음부터 정상)·느림(delayMs) */
 export const rssFlaky = { fail: 0, delayMs: 0 }
+/** 이 동안 iTunes는 실패한다 (한도가 바닥난 서버 흉내: 추천이 DB 재료로 버티는지) */
+export const itunesDown = { on: false }
 
 /** 호출 기록 (캐시가 정말 외부 요청을 줄이는지 확인용) */
 export const netLog: string[] = []
@@ -177,6 +186,7 @@ const raw = (s: Song, store: 'US' | 'KR') => {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 function itunes(url: URL): Response {
+  if (itunesDown.on) return json({}, 503)
   const store = (url.searchParams.get('country') ?? 'US').toUpperCase() === 'KR' ? 'KR' : 'US'
   if (url.pathname === '/search') {
     const term = (url.searchParams.get('term') ?? '').toLowerCase()

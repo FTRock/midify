@@ -77,6 +77,11 @@ export const URGENT: TakeOptions = { priority: 0, maxWaitMs: 5_000 }
 const SOFT: TakeOptions = { priority: 0, maxWaitMs: 1_500 }
 /** 추천 재료: 창의 40%는 사람(검색·큐에 넣기) 몫으로 남기고, 모자라면 기다리지 않고 그 재료만 뺀다 */
 const BACKGROUND: TakeOptions = { priority: 10, maxWaitMs: 2_000, reserve: Math.ceil(env.itunesPerMinute * 0.4) }
+/**
+ * 추천의 덤 재료(Deezer 라디오 곡 잇기): 창의 70%는 남겨 두고 그 아래로 비어 있을 때만. 비슷한 아티스트(BACKGROUND)를 굶기지 않게
+ * (라디오가 한도를 같이 쓰자 비슷한 아티스트 재료가 비어, 후보가 내 기록과 차트만 남았다: 2026-12)
+ */
+const SPARE: TakeOptions = { priority: 20, maxWaitMs: 0, reserve: Math.ceil(env.itunesPerMinute * 0.7) }
 
 async function callAll(path: 'search' | 'lookup', params: Record<string, string>, want: TakeOptions): Promise<RawResult[]> {
   const url = new URL(`https://itunes.apple.com/${path}`)
@@ -158,7 +163,7 @@ export const cachedSoftSearch = (term: string) => softSearchCache.get(term.trim(
  * 추천 재료용 곡 검색 여러 개 ('아티스트 제목', discover/radio.ts): 검색은 하나씩, 한글 표기는 한 번에 묶어서 (검색어 N개 → 요청 N+1).
  * 사람 몫을 남기고 뒤로 서며, 붐비거나 실패한 검색어는 결과에서 빠진다 (기억하지 않아 다음에 다시). 결과는 하루 기억
  */
-export async function searchSongsSoft(terms: string[], limit = 5): Promise<Map<string, ItunesTrack[]>> {
+export async function searchSongsSoft(terms: string[], limit = 5, want: TakeOptions = SPARE): Promise<Map<string, ItunesTrack[]>> {
   const out = new Map<string, ItunesTrack[]>()
   const ask: string[] = []
   for (const t of new Set(terms.map((x) => x.trim()).filter(Boolean))) {
@@ -168,13 +173,13 @@ export async function searchSongsSoft(terms: string[], limit = 5): Promise<Map<s
   }
   const raws = await Promise.all(
     ask.map((term) =>
-      call('search', { term, media: 'music', entity: 'song', country: env.itunesCountry, limit: String(limit) }, BACKGROUND).catch((e) => {
+      call('search', { term, media: 'music', entity: 'song', country: env.itunesCountry, limit: String(limit) }, want).catch((e) => {
         console.warn('[itunes] soft search failed:', e instanceof Error ? e.message : e)
         return null
       }),
     ),
   )
-  const { tracks, localized } = await localize(raws.flatMap((r) => r ?? []), BACKGROUND)
+  const { tracks, localized } = await localize(raws.flatMap((r) => r ?? []), want)
   const byId = new Map(tracks.map((t) => [t.itunesId, t]))
   ask.forEach((term, i) => {
     const r = raws[i]

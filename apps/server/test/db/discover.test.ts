@@ -12,7 +12,7 @@ import { ensureTracks } from '../../src/library/tracks.ts'
 import { autofill, homeRecommendations } from '../../src/queue/autofill.ts'
 import { addToQueue, setCursor, stateFor } from '../../src/queue/service.ts'
 import { invalidateUser, updateUser, userById } from '../../src/users.ts'
-import { DEEZER_ARTISTS, DEEZER_RADIO, DEEZER_RELATED, deezerDown, fakeAlbumId, fakeVideoId, netCalls, rssFlaky } from './fake-net.ts'
+import { DEEZER_ARTISTS, DEEZER_RADIO, DEEZER_RELATED, deezerDown, fakeAlbumId, fakeVideoId, itunesDown, netCalls, RELATED, rssFlaky } from './fake-net.ts'
 import { freshUser, truncate } from './helpers.ts'
 
 beforeEach(() => truncate('plays', 'jobs'))
@@ -257,11 +257,17 @@ describe('추천 신호 (내 기록만)', () => {
     expect(on.some((r) => far.has(r.itunesId))).toBe(false)
     expect(on[0]).toMatchObject({ itunesId: 7522, reason: 'flow' })
 
-    // 가까운 후보가 다 떨어지면 먼 곡도 (자동 재생이 멈추는 것보단): 먼 곡은 맨 뒤에만
+    // 가까운 후보를 다 써도 모자란 자리를 먼 곡으로 채우지 않는다 (목록이 짧아질 뿐)
     const all = await recommend(me, { seeds: [seed!], limit: 30 })
-    const firstFar = all.findIndex((r) => far.has(r.itunesId))
-    expect(firstFar).toBeGreaterThan(0)
-    expect(all.slice(firstFar).every((r) => far.has(r.itunesId))).toBe(true)
+    expect(all.length).toBeGreaterThan(0)
+    expect(all.some((r) => far.has(r.itunesId))).toBe(false)
+    // 먼 곡은 많아야 한 곡 (가까운 후보가 하나도 없을 때만): 메탈만 이어 들은 사람
+    const lonely = await freshUser('genre-gate-lonely')
+    const [iron2] = await ensureTracks([7523])
+    await play(lonely.id, seed!, { at: ago(3) })
+    await play(lonely.id, iron2!, { prev: seed, at: minutes(ago(3), 4) })
+    const only = await recommend(lonely, { seeds: [seed!], limit: 5 })
+    expect(only.filter((r) => far.has(r.itunesId)).length).toBeLessThanOrEqual(1)
   })
 
   test('장르 관문: 장르를 모르는 YouTube 시드는 같은 아티스트의 다른 곡 장르로 본다', async () => {
@@ -369,6 +375,41 @@ describe('추천 신호 (내 기록만)', () => {
       delete DEEZER_RADIO[900_002]
       delete DEEZER_RADIO[900_003]
       delete DEEZER_RELATED[900_002]
+    }
+  })
+
+  test('장르 관문: Instrumental(형식 이름)인 리듬 게임 곡을 듣는 중엔, iTunes가 막혀도 걸그룹 K-Pop(기록 · 차트) 대신 전자음악', async () => {
+    const [seed, bit, neon, grid, drift, candy] = await ensureTracks([7561, 7562, 7563, 7564, 7565, 7566])
+    const me = await freshUser('rhythm')
+    // 이 곡은 대개 전자음악 사이에서 들었다 (즐겨 듣는 전자음악도 생긴다)
+    for (let d = 2; d <= 5; d++) {
+      const t0 = ago(d)
+      await play(me.id, grid!, { at: t0 })
+      await play(me.id, seed!, { prev: grid, at: minutes(t0, 4) })
+      await play(me.id, drift!, { prev: seed, at: minutes(t0, 8) })
+      await play(me.id, bit!, { prev: drift, at: minutes(t0, 12) })
+    }
+    // 그런데 이 곡 다음에 걸그룹 곡을 두 번 이어 들은 적이 있다 (flow)
+    for (const d of [6, 7]) {
+      await play(me.id, seed!, { at: ago(d) })
+      await play(me.id, candy!, { prev: seed, at: minutes(ago(d), 4) })
+    }
+    // 비슷한 아티스트 이름은 아는데 (YouTube Music) iTunes가 막혀 곡을 못 받는다: DB의 그 아티스트 곡으로 버틴다
+    RELATED[fakeVideoId(7561)] = ['Pulse Unit']
+    await db.insert(sources).values({ trackId: seed!, videoId: fakeVideoId(7561), title: 't', artists: 'a', score: 90 }).onConflictDoNothing()
+    itunesDown.on = true
+    try {
+      const recs = await recommend(me, { seeds: [seed!], exclude: [seed!], limit: 5 })
+      const kpop = new Set([7566, 2001, 2002, 5001, 1001, 1004])
+      expect(recs.some((r) => kpop.has(r.itunesId))).toBe(false)
+      expect(recs.some((r) => r.itunesId === 7564 || r.itunesId === 7565)).toBe(true)
+      void neon
+      // 관문을 끄면 예전처럼 기록의 걸그룹 곡이 나온다
+      const off = await withTuning({ genreGate: false }, () => recommend(me, { seeds: [seed!], exclude: [seed!], limit: 5 }))
+      expect(off.find((r) => r.itunesId === 7566)?.reason).toBe('flow')
+    } finally {
+      itunesDown.on = false
+      delete RELATED[fakeVideoId(7561)]
     }
   })
 
