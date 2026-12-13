@@ -413,45 +413,29 @@ describe('추천 신호 (내 기록만)', () => {
     }
   })
 
-  test('장르 관문 장면(scene): 장르 이름이 없는 걸그룹 YouTube 곡도, 내 기록에서 다른 장면이면 리듬 게임 곡 뒤에 안 붙는다', async () => {
-    const [seed, bit, grid, drift] = await ensureTracks([7561, 7562, 7564, 7565])
-    const yt = await db
-      .insert(tracks)
-      .values([
-        { source: 'youtube', videoId: 'ytscene0001', title: 'Glitter Wave', artist: 'Velvet Ribbon' },
-        { source: 'youtube', videoId: 'ytscene0002', title: 'Sugar Code', artist: 'Velvet Ribbon' },
-        { source: 'youtube', videoId: 'ytscene0003', title: 'Shine On', artist: 'Glow Unit' },
-      ])
-      .returning({ id: tracks.id })
-    const [g1, g2, glow] = yt.map((r) => r.id)
-    const me = await freshUser('scene')
-    // 리듬 게임 장면: Pulse Unit → 시드 → Pulse Unit → Rhythm Maker
-    for (let d = 2; d <= 6; d++) {
+  test('장르 관문: 곡 하나의 장르 이름보다 아티스트 전체 — Electronic으로 분류된 걸그룹 리믹스도 리듬 게임 곡 뒤에 안 붙는다', async () => {
+    const [seed, bit, grid, remix] = await ensureTracks([7561, 7562, 7564, 7567])
+    await ensureTracks([7566, 7568]) // 같은 걸그룹의 K-Pop 곡들 (DB에 있어야 아티스트 전체로 센다)
+    const me = await freshUser('artist-family')
+    for (let d = 2; d <= 4; d++) {
       const t0 = ago(d)
-      await play(me.id, grid!, { at: t0 })
-      await play(me.id, seed!, { prev: grid, at: minutes(t0, 4) })
-      await play(me.id, drift!, { prev: seed, at: minutes(t0, 8) })
-      await play(me.id, bit!, { prev: drift, at: minutes(t0, 12) })
+      await play(me.id, seed!, { at: t0 })
+      await play(me.id, bit!, { prev: seed, at: minutes(t0, 4) })
+      await play(me.id, grid!, { prev: bit, at: minutes(t0, 8) })
     }
-    // 걸그룹 장면 (모두 YouTube 곡이라 장르가 없다). 시드 다음에 두 번 붙은 적은 있다 (자동 재생이 붙인 걸 그대로 들은 것처럼)
-    for (let d = 8; d <= 13; d++) {
-      await play(me.id, g1!, { at: ago(d) })
-      await play(me.id, glow!, { prev: g1, at: minutes(ago(d), 4) })
-      await play(me.id, g2!, { prev: glow, at: minutes(ago(d), 8) })
-    }
-    for (const d of [14, 15]) {
+    // 시드 다음에 리믹스를 두 번 이어 들은 적이 있다 (곡 장르로는 Electronic이라 가까워 보인다)
+    for (const d of [5, 6]) {
       await play(me.id, seed!, { at: ago(d) })
-      await play(me.id, g1!, { prev: seed, at: minutes(ago(d), 4) })
+      await play(me.id, remix!, { prev: seed, at: minutes(ago(d), 4) })
     }
-    const girls = new Set([g1, g2, glow])
     itunesDown.on = true
     try {
       const recs = await recommend(me, { seeds: [seed!], exclude: [seed!], limit: 5 })
       expect(recs.length).toBeGreaterThan(0)
-      expect(recs.some((r) => r.trackId !== null && girls.has(r.trackId))).toBe(false)
-      // 장면을 끄면 장르로는 모르니 기록(flow)대로 붙는다
-      const labels = await withTuning({ scene: false }, () => recommend(me, { seeds: [seed!], exclude: [seed!], limit: 5 }))
-      expect(labels.some((r) => r.trackId === g1)).toBe(true)
+      expect(recs.some((r) => r.trackId === remix)).toBe(false)
+      // 관문을 끄면 기록대로 나온다
+      const off = await withTuning({ genreGate: false }, () => recommend(me, { seeds: [seed!], exclude: [seed!], limit: 5 }))
+      expect(off.some((r) => r.trackId === remix)).toBe(true)
     } finally {
       itunesDown.on = false
     }

@@ -96,6 +96,9 @@ export const SONGS: Song[] = [
   { id: 7564, artistId: 60, us: ['Grid Line', 'Pulse Unit'], album: 'Grid', genre: 'Electronic', ms: 200_000 },
   { id: 7565, artistId: 60, us: ['Tempo Drift', 'Pulse Unit'], album: 'Grid', genre: 'Electronic', ms: 200_000 },
   { id: 7566, artistId: 61, us: ['Candy Step', 'Sweet Ribbon'], album: 'Candy', genre: 'K-Pop', ms: 200_000 },
+  // 같은 걸그룹의 리믹스는 매장 분류가 Electronic (아티스트 전체로는 K-Pop)
+  { id: 7567, artistId: 61, us: ['Candy Step (Club Remix)', 'Sweet Ribbon'], album: 'Candy Remixes', genre: 'Electronic', ms: 200_000 },
+  { id: 7568, artistId: 61, us: ['Ribbon Dance', 'Sweet Ribbon'], album: 'Candy', genre: 'K-Pop', ms: 200_000 },
   // Deezer 라디오에만 나오는 아티스트 (DB엔 없고 iTunes엔 있다)
   { id: 7550, artistId: 58, us: ['Calling Out', 'Wave Caller'], album: 'Call', genre: 'Hip-Hop/Rap', ms: 200_000 },
   { id: 7551, artistId: 57, us: ['Fresh Air', 'Radio Only'], album: 'Air', genre: 'Hip-Hop/Rap', ms: 200_000 },

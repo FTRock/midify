@@ -61,19 +61,10 @@ export const tuning = {
   fresh: true,
   /**
    * 흐름 관문: 지금 흐름(시드)과 먼 곡(감성 힙합 → 메탈, 리듬 게임 곡 → 걸그룹)은 가까운 후보가 하나도 없을 때 한 곡만.
-   * 내 기록(flow)에서 온 후보도 똑같이 거른다. 멀다 = 장르 묶음(discover/genre.ts, 아티스트 전체에 가장 많이 붙은 묶음)이 멀거나,
-   * scene(내 기록의 장면)이 멀거나
+   * 내 기록(flow)에서 온 후보도 똑같이 거른다. 멀다 = 장르 묶음(discover/genre.ts)이 먼 곡: 곡 하나가 아니라 아티스트 전체에
+   * 가장 많이 붙은 묶음으로, 모르면 내가 앞뒤 30분 안에 함께 들은 곡들의 장르로
    */
   genreGate: true,
-  /**
-   * 흐름 관문에 내 기록의 '장면'을 더한다 (scene): 아티스트마다 내가 앞뒤 30분 안에 함께 들은 아티스트들(벡터)을 두고,
-   * 시드 아티스트들과 후보 아티스트가 함께 듣는 아티스트가 얼마나 겹치는지(코사인). 0.3 아래면 장르 이름과 상관없이 먼 곡.
-   * 막기만 한다: 장르가 먼 곡을 장면으로 들이지는 않는다 (전에 힙합 다음에 메탈을 몇 번 들었어도, 자동 재생이 붙인 곡을 그냥 들었어도
-   * 기록엔 남는다. '전에 들었다고 감성 힙합 뒤에 메탈'이 처음 불만이었다). 장르 이름이 없거나 틀린 곡(YouTube 곡 · 리믹스)을 거른다.
-   * 운영 실측 (2026-12, 한 사용자): 카멜리아 시드에 NMIXX 0.21 · 아일릿 0.22 · Hearts2Hearts 0.22, KiiiKiii 시드에 카멜리아 0.21 ·
-   * linear ring 0.16. 같은 장면은 0.35 이상 (리센느 시드에 NMIXX 0.71 · Hearts2Hearts 0.35, 카멜리아 시드에 siqlo 0.66 · linear ring 0.46)
-   */
-  scene: true,
   /**
    * 내 기록에서 온 점수(전이·세션·즐겨 듣는 곡)에도 지금 흐름(시드) 장르를 곱한다: 같은 묶음 1.15 · 가까운 묶음 0.85 · 먼 묶음 0.6.
    * 비슷한 아티스트·차트 점수에 붙던 것과 같은 모양. 끄면 기록 점수는 장르를 보지 않는다
@@ -149,65 +140,6 @@ async function genresBySession(userId: number, trackIds: number[], before: (col?
     if (best.n >= 2 && best.n * 2 > total) out.set(trackId, best.genre)
   }
   return out
-}
-
-/** 장면(scene): 함께 들은 재생 쌍이 이만큼은 있어야 판단한다 (시드 · 후보) · 이 코사인 아래면 멀다 */
-const SCENE_MIN_SEED_PAIRS = 5
-const SCENE_MIN_PAIRS = 10
-const SCENE_FAR = 0.3
-
-type CoTable = Map<string, Map<string, number>>
-/** 사용자 → 함께 듣기 표. 재생 수 · 마지막 재생이 그대로면 다시 쓴다 (평가처럼 asOf가 있으면 두지 않는다) */
-const coCache = new Map<number, { stamp: string; co: CoTable }>()
-
-/**
- * 내 기록(최근 1년)의 함께 듣기 표: 아티스트(소문자) → 앞뒤 30분 안에 함께 들은 다른 아티스트 → 재생 쌍 수 (DB만).
- * 자기 자신 칸은 가장 많이 함께 들은 아티스트만큼: 둘만 이어 듣는 아티스트끼리도 겹치게, 한 아티스트만 몰아 들어도 그 칸이 커지지 않게.
- * 자동 재생이 붙인 곡도 기록엔 들은 곡으로 남지만(재생 기록에 출처가 없다), 표 전체로 보면 몇 번 섞인 건 묻힌다
- */
-async function coListening(userId: number, asOf: string | undefined, before: (col?: SQL) => SQL): Promise<CoTable> {
-  const since = asOf ? sql`${asOf}::timestamptz - interval '365 days'` : sql`now() - interval '365 days'`
-  let stamp = ''
-  if (!asOf) {
-    const [r] = await db.execute<{ n: number; last: number | null }>(sql`
-      select count(*)::int as n, max(id) as last from plays where user_id = ${userId} and played_at > ${since}`)
-    stamp = `${r?.n}|${r?.last}`
-    const hit = coCache.get(userId)
-    if (hit && hit.stamp === stamp) return hit.co
-  }
-  const pairs = await db.execute<{ a: string; b: string; n: number }>(sql`
-    select lower(ta.artist) as a, lower(tb.artist) as b, count(*)::int as n
-    from plays p join tracks ta on ta.id = p.track_id
-    join plays q on q.user_id = p.user_id and q.played_at > p.played_at and q.played_at <= p.played_at + interval '30 minutes'
-    join tracks tb on tb.id = q.track_id
-    where p.user_id = ${userId} and p.played_at > ${since} ${before(sql`p.played_at`)} ${before(sql`q.played_at`)}
-      and lower(ta.artist) <> lower(tb.artist)
-    group by 1, 2`)
-  const co: CoTable = new Map()
-  const bump = (a: string, b: string, n: number) => {
-    const m = co.get(a) ?? new Map<string, number>()
-    m.set(b, (m.get(b) ?? 0) + n)
-    co.set(a, m)
-  }
-  for (const r of pairs) {
-    bump(r.a, r.b, r.n)
-    bump(r.b, r.a, r.n)
-  }
-  for (const [a, m] of co) m.set(a, Math.max(...m.values()))
-  if (!asOf) {
-    coCache.delete(userId)
-    if (coCache.size >= 500) coCache.delete(coCache.keys().next().value!)
-    coCache.set(userId, { stamp, co })
-  }
-  return co
-}
-
-const massOf = (m: Map<string, number>) => [...m.values()].reduce((a, v) => a + v, 0)
-const lengthOf = (m: Map<string, number>) => Math.sqrt([...m.values()].reduce((a, v) => a + v * v, 0)) || 1
-const cosine = (a: Map<string, number>, b: Map<string, number>) => {
-  let dot = 0
-  for (const [k, v] of a) dot += v * (b.get(k) ?? 0)
-  return dot / lengthOf(a) / lengthOf(b)
 }
 
 interface Scored {
@@ -483,46 +415,10 @@ export async function recommend(
    * (모른다고 기록 점수를 그대로 받으면, 장르 없는 YouTube 곡이 흐름과 상관없이 올라온다)
    */
   const contextFactor = (c: Scored) => {
-    if (!tuning.context) return 1
-    if (sceneFar(c)) return 0.6
-    if (!near) return 1
+    if (!tuning.context || !near) return 1
     return !familyOf(c.gate) ? 0.85 : sameGenre(c.gate) ? 1.15 : farGenre(c.gate) ? 0.6 : 0.85
   }
 
-  // 장면 (scene): 내 함께 듣기 표에서 시드 아티스트들의 벡터 (fillScene이 채운다)
-  const variantsOf = (names: (string | null | undefined)[]) =>
-    new Set(names.filter((n): n is string => !!n).flatMap((n) => nameVariants(n).map(normalize)).filter(Boolean))
-  const seedIds = variantsOf(seedRows.flatMap((r) => [r.artist, r.altArtist]))
-  let co: CoTable | null = null
-  const seedVec = new Map<string, number>()
-  const namesOfCand = (c: Scored) => [c.s.artist, c.alt].filter((n): n is string => !!n).map(lowerName)
-  /** 내 기록으로 보면 이 후보 아티스트는 지금 흐름과 다른 장면이다 (기록이 모자라면 아니다) */
-  const sceneFar = (c: Scored): boolean => {
-    if (!tuning.scene || !co || massOf(seedVec) === 0) return false
-    if ([...variantsOf([c.s.artist, c.alt])].some((n) => seedIds.has(n))) return false
-    const v = namesOfCand(c)
-      .map((n) => co!.get(n))
-      .filter((m) => !!m)
-      .sort((a, b) => massOf(b) - massOf(a))[0]
-    if (!v || massOf(v) < SCENE_MIN_PAIRS) return false
-    return cosine(seedVec, v) < SCENE_FAR
-  }
-  const fillScene = async () => {
-    if (!tuning.scene || co || !seedRows.length) return
-    co = await coListening(user.id, asOf, before)
-    let pairs = 0
-    for (const r of seedRows) {
-      for (const n of new Set([r.artist, r.altArtist].filter((x): x is string => !!x).map(lowerName))) {
-        const m = co.get(n)
-        if (!m) continue
-        pairs += massOf(m)
-        const len = lengthOf(m)
-        for (const [k, v] of m) seedVec.set(k, (seedVec.get(k) ?? 0) + v / len)
-      }
-    }
-    // 시드를 거의 다른 곡 없이만 들었으면 장면을 모른다 (막지 않음)
-    if (pairs < SCENE_MIN_SEED_PAIRS) seedVec.clear()
-  }
   const useTaste = tuning.profile || tuning.skips || tuning.familiar || tuning.mix
   // 취향은 다른 재료와 같이 출발시킨다. 실패하면 취향 없이 (점수에 곱하지 않음)
   const tasteP = useTaste
@@ -730,7 +626,6 @@ export async function recommend(
       c.genre ??= m.genre
       c.alt ??= m.altArtist
     }
-    await fillScene()
     if (!near) return
     // 관문 장르: 아티스트 전체에 가장 많이 붙은 묶음 → 곡 장르 → 내가 앞뒤 30분 안에 함께 들은 곡
     const todo = [...acc.values()].filter((c) => !guessed.has(c.s.itunesId))
@@ -748,13 +643,10 @@ export async function recommend(
     })
   }
   /**
-   * 관문에 걸리는 후보 (가까운 후보가 하나도 없을 때만): 장르 묶음이 멀거나, 내 기록의 장면이 멀거나.
-   * 장르 이름은 매장 분류라 없거나 틀릴 수 있어서 (리듬 게임 곡은 Instrumental, 걸그룹 리믹스는 Electronic, YouTube 곡은 없음) 장면으로도 본다 (2026-12)
+   * 관문에 걸리는 후보 (가까운 후보가 하나도 없을 때만): 장르 묶음이 먼 곡. 곡 하나의 장르 이름(매장 분류)은 틀릴 때가 있어
+   * (걸그룹 리믹스는 Electronic, 일본 발매는 J-Pop) 아티스트 전체에 가장 많이 붙은 묶음으로 본다 (2026-12)
    */
-  const isFar = (c: Scored) => {
-    if (!tuning.genreGate) return false
-    return sceneFar(c) || (!!allowed && farGenre(c.gate))
-  }
+  const isFar = (c: Scored) => !!allowed && farGenre(c.gate)
   if (tuning.genreGate) await fillMeta()
 
   // 4) 차트로 바닥 채우기 (관문을 켜면 관문에 걸리는 후보는 세지 않는다)
