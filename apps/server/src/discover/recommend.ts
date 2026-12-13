@@ -345,10 +345,11 @@ export async function recommend(
   const mode = opts.itunes ?? 'live'
   const lanes: Lanes =
     mode === 'warm'
-      ? { artist: WARM, names: WARM, newArtists: 10, newTracks: 12, budgetMs: 20_000 }
+      ? // 곡 하나에 요청 15회쯤 (아티스트 1 · 이름 6 · 곡 검색 8): WARM 줄(분당 10회)로 1~2분, 곡 하나 듣는 동안 끝난다
+        { artist: WARM, names: WARM, newArtists: 6, newTracks: 8, budgetMs: 20_000 }
       : mode === 'cache'
-        ? // 묻지 않으니 몇 명이든 '물어본다' (없는 건 줄에 올라간다)
-          { artist: CACHE_ONLY, names: CACHE_ONLY, newArtists: 10, newTracks: 12, budgetMs: SIMILAR_BUDGET_MS }
+        ? // 묻지 않으니 몇 명이든 캐시만 본다
+          { artist: CACHE_ONLY, names: CACHE_ONLY, newArtists: 6, newTracks: 8, budgetMs: SIMILAR_BUDGET_MS }
         : { artist: SPARE, names: BACKGROUND, newArtists: NEW_ARTISTS, newTracks: NEW_RADIO_TRACKS, budgetMs: SIMILAR_BUDGET_MS }
   const seeds = [...new Set(opts.seeds)].slice(0, 5)
   const limit = opts.limit ?? 10
@@ -762,15 +763,38 @@ export async function recommend(
 
   // 곱하기: 취향 · 넘김 · 새 발매
   const taste = tasteP ? await tasteP : null
-  // 아티스트 열쇠: YouTube 곡(아티스트 id 없음)도 같은 이름의 iTunes 아티스트 id로 묶는다 (아니면 한 아티스트가 둘로 세어진다)
-  const idByName = new Map<string, number>()
-  for (const c of acc.values()) if (c.artistId) idByName.set(normalize(c.s.artist), c.artistId)
-  for (const m of meta.values()) if (m.artistId) idByName.set(normalize(m.artist), m.artistId)
-  const who = (c: Scored) => artistKey(c.artistId ?? idByName.get(normalize(c.s.artist)), c.s.artist)
+  // 아티스트 열쇠: 한 아티스트가 여러 표기 · 여러 id로 온다 ('카멜리아'(한글) · 'Camellia'(카탈로그 · YouTube 곡은 id 없음) · 스토어마다 다른 id).
+  // 이름 표기와 id를 서로 이어(같은 곡의 한글 · 카탈로그 표기, 같은 id) 한 묶음이면 한 아티스트로 센다. 아니면 한 아티스트가 둘로 세어져 묶음을 넘었다
+  const parent = new Map<string, string>()
+  const find = (x: string): string => {
+    let r = x
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!
+    parent.set(x, r)
+    return r
+  }
+  const link = (a: string, b: string) => {
+    const [ra, rb] = [find(a), find(b)]
+    if (ra !== rb) parent.set(ra < rb ? rb : ra, ra < rb ? ra : rb)
+  }
+  const linkAll = (artistId: number | null | undefined, ...names: (string | null | undefined)[]) => {
+    const keys = [...(artistId ? [`#${artistId}`] : []), ...names.filter((n): n is string => !!n).map((n) => `n:${normalize(n)}`)]
+    for (const k of keys.slice(1)) link(keys[0]!, k)
+  }
+  {
+    const ids = [...new Set([...[...acc.values()].map((c) => c.s.trackId), ...meta.keys()].filter((id): id is number => id !== null))]
+    const rows = ids.length
+      ? await db.select({ artistId: tracks.artistId, artist: tracks.artist, altArtist: tracks.altArtist }).from(tracks).where(inArray(tracks.id, ids))
+      : []
+    for (const r of rows) linkAll(r.artistId, r.artist, r.altArtist)
+    for (const t of material.values()) linkAll(t.artistId, t.artist, t.altArtist)
+    for (const c of acc.values()) linkAll(c.artistId, c.s.artist)
+  }
+  const keyOf = (artistId: number | null | undefined, artist: string) => find(artistKey(artistId, artist))
+  const who = (c: Scored) => keyOf(c.artistId, c.s.artist)
   const factor = (c: Scored) => {
     let f = 1
     if (taste) {
-      const a = taste.artist.get(who(c)) ?? taste.artist.get(artistKey(null, c.s.artist))
+      const a = taste.artist.get(artistKey(c.artistId, c.s.artist)) ?? taste.artist.get(artistKey(null, c.s.artist))
       if (a) {
         // 아티스트 선호: 들은 만큼 위로, 넘긴 만큼 아래로 (0.4~1.6배). 취향을 끄면 넘긴 쪽만
         const v = (tuning.profile ? a.pos : 0) - (tuning.skips ? 1.5 * a.neg : 0)
@@ -824,7 +848,7 @@ export async function recommend(
   for (const id of queueTail) {
     const m = meta.get(id)
     if (m) {
-      const k = artistKey(m.artistId ?? idByName.get(normalize(m.artist)), m.artist)
+      const k = keyOf(m.artistId, m.artist)
       tailArtists.set(k, (tailArtists.get(k) ?? 0) + 1)
     }
   }
@@ -832,7 +856,7 @@ export async function recommend(
   for (const id of capOver) {
     const m = meta.get(id)
     if (m) {
-      const k = artistKey(m.artistId ?? idByName.get(normalize(m.artist)), m.artist)
+      const k = keyOf(m.artistId, m.artist)
       capArtists.set(k, (capArtists.get(k) ?? 0) + 1)
     }
   }

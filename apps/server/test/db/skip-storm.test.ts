@@ -10,6 +10,7 @@ import { autoplayAdds, itunesCache, plays, quickSkips, sources, tracks } from '.
 import { recommend } from '../../src/discover/recommend.ts'
 import { recordPlay } from '../../src/library/library.ts'
 import { ensureTracks } from '../../src/library/tracks.ts'
+import { warmSeed } from '../../src/discover/warm.ts'
 import { autofill, autoplaySeeds } from '../../src/queue/autofill.ts'
 import { _setQuickSkipMs, addToQueue, setCursor, stateFor } from '../../src/queue/service.ts'
 import { _resetItunesForTest, artistSongs, itunesStats, loadItunesCache, pendingWarm } from '../../src/sources/itunes.ts'
@@ -134,28 +135,63 @@ describe('iTunes 추천 재료: DB에 남기고, 못 받은 건 한가할 때', 
     const warm = await count('cache')
     expect(warm.total).toBe(0)
     expect(warm.recs.length).toBeGreaterThan(0)
+    // 들은 곡 하나의 재료 모으기 (WARM): 곡 하나 듣는 동안 끝나는 정도 (분당 10회 줄)
+    await db.delete(itunesCache)
+    _resetItunesForTest({ perMinute: 100_000, warm: false })
+    const before = netLog.length
+    await recommend(me, { seeds: [ids[0]!], limit: 6, itunes: 'warm', autoplay: true })
+    const warmCalls = netLog.slice(before).filter((l) => l.startsWith('itunes.apple.com')).length
+    console.log(`[cost] 들은 곡 하나 재료 모으기 iTunes ${warmCalls}회`)
+    expect(warmCalls).toBeLessThanOrEqual(16)
   })
 
-  test('한도가 차서 못 받은 아티스트 곡은 줄 세웠다가 받고, 다시 켜도(메모리 비움) DB에서 읽어 iTunes를 다시 묻지 않는다', async () => {
-    _resetItunesForTest({ perMinute: 5, windowMs: 400, warm: true })
-    // 사람 몫까지 다 씀 → 추천 재료(SPARE)는 못 받는다
+  test('한 아티스트의 여러 표기 (한글 · 카탈로그 · id 없는 YouTube 곡)는 한 아티스트로 센다', async () => {
+    const [a, b] = await ensureTracks([rid(9, 0), rid(9, 1)])
+    // 같은 아티스트를 한글 표기로 (iTunes KR 표기), YouTube 곡은 카탈로그 표기 · id 없음
+    await db.update(tracks).set({ artist: '비트 크래프터 J', altArtist: RHYTHM[9]!.name }).where(inArray(tracks.id, [a!, b!]))
+    const [yt] = await db
+      .insert(tracks)
+      .values({ title: 'Storm Upload 9', artist: RHYTHM[9]!.name, source: 'youtube', videoId: 'ytstorm0009', genre: 'Electronic' })
+      .returning({ id: tracks.id })
+    const me = await freshUser('split')
+    _resetItunesForTest({ perMinute: 100_000, warm: false })
+    // 자동 재생이 최근 이 아티스트를 두 번 붙였다 (한글 표기 곡 · YouTube 곡)
+    const seeds = (await ensureTracks([rid(8, 0)])).map(Number)
+    await matched(seeds)
+    const recs = await recommend(me, { seeds, limit: 6, artistCap: 2, artistCapOver: [a!, yt!.id], autoplay: true })
+    // 묶음이 없으면 이 아티스트(바로 다음 비슷한 아티스트)가 맨 위에 온다
+    const loose = await recommend(me, { seeds, limit: 6, autoplay: true })
+    expect(loose.slice(0, 3).some((r) => r.artist === RHYTHM[9]!.name || r.artist === '비트 크래프터 J')).toBe(true)
+    const crafterJ = recs.slice(0, 3).filter((r) => r.artist === RHYTHM[9]!.name || r.artist === '비트 크래프터 J')
+    expect(crafterJ.length).toBe(0)
+  })
+
+  test('들은 곡의 재료 모으기: 한도가 차 있으면 기다렸다 한가할 때 모으고, 다시 켜도(메모리 비움) DB에서 읽어 iTunes 없이 추천한다', async () => {
+    const [seed] = await ensureTracks([rid(7, 0)])
+    await matched([seed!])
+    const me = await freshUser('warm')
+    await db.delete(itunesCache)
+    _resetItunesForTest({ perMinute: 20, windowMs: 400, warm: true })
+    // 사람 몫까지 다 씀 → 모으기는 기다린다
     const { searchSongs } = await import('../../src/sources/itunes.ts')
-    for (let i = 0; i < 5; i++) await searchSongs(`fill ${i} ${crypto.randomUUID()}`)
-    await expect(artistSongs(RHYTHM[7]!.artistId, 15, { priority: 20, maxWaitMs: 0, reserveShare: 0.7, label: 'spare' })).rejects.toThrow()
-    expect(pendingWarm()).toBeGreaterThan(0)
-    // 창이 지나면 줄에서 받는다
-    for (let i = 0; i < 40 && pendingWarm() > 0; i++) await Bun.sleep(50)
+    for (let i = 0; i < 20; i++) await searchSongs(`fill ${i} ${crypto.randomUUID()}`)
+    warmSeed(me, seed!)
+    expect(pendingWarm()).toBe(1)
+    expect(itunesStats.ok.warm ?? 0).toBe(0)
+    for (let i = 0; i < 80 && pendingWarm() > 0; i++) await Bun.sleep(50)
     expect(pendingWarm()).toBe(0)
-    expect(itunesStats.ok.warm ?? 0).toBeGreaterThanOrEqual(1)
+    expect(itunesStats.ok.warm ?? 0).toBeGreaterThanOrEqual(3)
     const [row] = await db.select().from(itunesCache).where(eq(itunesCache.key, `artist|${RHYTHM[7]!.artistId}:15`))
     expect(row).toBeDefined()
-    // 재시작 흉내: 메모리 비우고 iTunes를 막아도 DB에서
-    _resetItunesForTest({ perMinute: 5, windowMs: 400, warm: false })
+    // 재시작 흉내: 메모리 비우고 iTunes를 막아도 모아 둔 것만으로 (아티스트 곡 · 비슷한 아티스트 곡)
+    _resetItunesForTest({ perMinute: 20, windowMs: 400, warm: false })
     itunesDown.on = true
     try {
       await loadItunesCache()
-      const got = await artistSongs(RHYTHM[7]!.artistId, 15)
-      expect(got.map((t) => t.itunesId)).toContain(rid(7, 0))
+      expect((await artistSongs(RHYTHM[7]!.artistId, 15)).map((t) => t.itunesId)).toContain(rid(7, 1))
+      const recs = await recommend(me, { seeds: [seed!], limit: 6, autoplay: true, itunes: 'cache' })
+      expect(recs.some((r) => r.reason === 'artist' && r.trackId === null)).toBe(true)
+      expect(recs.some((r) => r.reason === 'similar' && r.trackId === null)).toBe(true)
     } finally {
       itunesDown.on = false
     }
@@ -163,6 +199,32 @@ describe('iTunes 추천 재료: DB에 남기고, 못 받은 건 한가할 때', 
 })
 
 describe('빨리 넘기기 폭주 (한도 그대로)', () => {
+  test('계속 넘기기만 하면(30초 넘게 들은 곡 없음) 재료 모으기 요청도 없다: 요청은 넘기기가 아니라 듣기를 따라간다', async () => {
+    await db.delete(itunesCache)
+    _resetItunesForTest({ perMinute: SPAN, windowMs: WINDOW, warm: true })
+    // 넘기기만: 머묾 기준을 넉넉히 (테스트 전체를 돌리면 자동 재생 한 번이 느려 곡 사이가 창의 절반을 넘기도 한다)
+    _setQuickSkipMs(5_000)
+    const me = await freshUser('all-skip')
+    const heardIds = await ensureTracks([3, 4, 5].flatMap((a) => [rid(a, 2), rid(a, 3)]))
+    await matched(heardIds.map(Number))
+    for (const [i, id] of heardIds.entries()) await play(me.id, id!, minutes(ago(30), i * 4), i ? heardIds[i - 1]! : undefined)
+    let state = await addToQueue(me, [rid(3, 2), rid(4, 2), rid(5, 2)], 'replace')
+    await setCursor(me, { version: state.version, index: 0, positionSec: 0 })
+    let added = 0
+    for (let cursor = 1; cursor <= 15; cursor++) {
+      await Bun.sleep(WINDOW / 10)
+      await setCursor(me, { version: state.version, index: cursor, positionSec: 0 })
+      const r = await autofill(me)
+      added += r.added
+      state = r.state
+    }
+    await Bun.sleep(WINDOW / 4) // 줄에 남은 게 있으면 돌 시간 (마지막 곡에 30초(= 창의 절반) 넘게 머물면 그 곡은 모은다: 그건 들은 것)
+    console.log(`[storm] 넘기기만: 붙인 곡 ${added} · iTunes ${JSON.stringify(itunesStats.ok)} 남은 일 ${pendingWarm()}`)
+    expect(added).toBeGreaterThanOrEqual(15)
+    expect(itunesStats.ok.warm ?? 0).toBe(0)
+    expect(pendingWarm()).toBe(0)
+  }, 60_000)
+
   test('26곡을 연달아 넘겨도(가끔 끝까지) 자동 재생은 매번 3곡: 같은 장면 · 셋 중 들은 곡 하나까지 · 넘긴 곡 다시 없음 · 한 아티스트 9곡에 둘까지, 재시작해도', async () => {
     // 차갑게 시작: 앞 테스트가 같은 장면 재료를 모아 두었다
     await db.delete(itunesCache)

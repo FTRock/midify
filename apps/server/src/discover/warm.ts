@@ -33,7 +33,7 @@ export function warmSeed(user: User, trackId: number) {
   )
 }
 
-/** 서버를 다시 켜면 줄이 비므로: 최근 하루 들은 곡(최근 것부터 40곡)을 다시 줄에 (캐시 · DB에 있는 재료는 요청 없이 끝난다) */
+/** 서버를 다시 켜면 줄이 비므로: 최근 하루 들은 곡(최근 것부터 12곡)을 다시 줄에 (캐시 · DB에 있는 재료는 요청 없이 끝난다. 차가우면 곡마다 1~2분) */
 export async function rewarmRecent() {
   try {
     const rows = await db
@@ -42,7 +42,7 @@ export async function rewarmRecent() {
       .where(and(gt(plays.playedAt, new Date(Date.now() - 24 * 60 * 60_000))))
       .groupBy(plays.userId, plays.trackId)
       .orderBy(desc(sql`max(${plays.playedAt})`))
-      .limit(40)
+      .limit(12)
     const users = new Map<number, User | null>()
     // 오래된 것부터 줄에 넣어 최근 곡이 먼저 돈다
     for (const r of rows.reverse()) {

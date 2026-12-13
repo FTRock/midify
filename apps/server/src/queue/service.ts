@@ -314,8 +314,12 @@ const cursorSince = new Map<number, { trackId: number; at: number }>()
 /** 30초 머물면(넘기지 않으면) 그 곡의 추천 재료를 한가할 때 모은다 (discover/warm.ts: 요청이 넘기기가 아니라 듣기를 따라간다) */
 const dwellTimers = new Map<number, ReturnType<typeof setTimeout>>()
 let QUICK_SKIP_MS = 30_000
-/** 테스트: 넘김 판단 시간을 줄인다 (30초를 기다릴 수 없다) */
-export const _setQuickSkipMs = (ms: number) => (QUICK_SKIP_MS = ms)
+/** 테스트: 넘김 판단 시간을 줄인다 (30초를 기다릴 수 없다). 앞 테스트들이 걸어 둔 머묾 타이머는 지운다 */
+export function _setQuickSkipMs(ms: number) {
+  QUICK_SKIP_MS = ms
+  for (const t of dwellTimers.values()) clearTimeout(t)
+  dwellTimers.clear()
+}
 
 /** 클라이언트가 지금 어디 듣는지 알려준다 → 이어 듣기 + 다음 곡들 미리 받기 */
 async function setCursorNow(user: User, v: { version: number; index: number; positionSec: number }) {
