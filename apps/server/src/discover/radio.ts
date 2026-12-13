@@ -33,6 +33,8 @@ export interface RadioHits {
   known: { trackId: number; count: number; pop: number }[]
   /** iTunes에서 찾은 곡 · 라디오에 나온 무게 · 풀 안의 Deezer 인기 */
   found: { track: ItunesTrack; count: number; pop: number }[]
+  /** 라디오들에 나온 아티스트와 Deezer 비슷한 아티스트 이름 (소문자): 추천이 '지금 흐름의 이웃'으로 쓴다 */
+  artists: string[]
   /** 후보 풀 크기 (라디오들에 나온 서로 다른 곡, 시드 아티스트 본인 곡 빼고) · 부른 라디오 수 · 이번에 iTunes에 물은 곡 수 */
   total: number
   radios: number
@@ -68,7 +70,7 @@ export async function radioSongs(
     newTracks: number
   },
 ): Promise<RadioHits> {
-  const empty: RadioHits = { known: [], found: [], total: 0, radios: 0, asked: 0 }
+  const empty: RadioHits = { known: [], found: [], artists: [], total: 0, radios: 0, asked: 0 }
   if (!seeds.length) return empty
   // 시드 아티스트 → Deezer 아티스트 → 그 라디오 + 비슷한 아티스트들의 라디오 (같은 아티스트는 한 번)
   const ids = [...new Set((await Promise.all(seeds.map((s) => opts.inTime(deezerArtistId([s.artist, s.altArtist]), null)))).filter((id): id is number => id !== null))]
@@ -94,7 +96,8 @@ export async function radioSongs(
       pool.set(key, cur)
     }
   }
-  if (!pool.size) return empty
+  const artists = [...new Set([...related.flat().map((a) => lower(a.name)), ...[...pool.values()].flatMap((p) => p.names)])]
+  if (!pool.size) return { ...empty, artists }
   const items = [...pool.values()]
   // 풀 안의 인기 순위 (0~1): 같은 무게면 많이 듣는 곡이 위로
   const byRank = [...items].sort((a, b) => a.t.rank - b.t.rank)
@@ -160,6 +163,7 @@ export async function radioSongs(
   return {
     known: [...known].map(([trackId, k]) => ({ trackId, ...k })),
     found: [...found.values()],
+    artists,
     total: items.length,
     radios: radios.filter((r) => r.tracks.length).length,
     asked: ask.length,

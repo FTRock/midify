@@ -413,6 +413,47 @@ describe('추천 신호 (내 기록만)', () => {
     }
   })
 
+  test('장르 관문 장면(scene): 장르 이름보다 내 기록 — K-Pop 라벨이어도 리듬 게임 곡 사이에서 듣던 아티스트는 들이고, 장르 없는 걸그룹 곡은 막는다', async () => {
+    const [seed, bit, grid, arcade] = await ensureTracks([7561, 7562, 7564, 7567])
+    const yts = await db
+      .insert(tracks)
+      .values([
+        { source: 'youtube', videoId: 'ytscene0001', title: 'Glitter Wave', artist: 'Velvet Ribbon' },
+        { source: 'youtube', videoId: 'ytscene0002', title: 'Sugar Code', artist: 'Velvet Ribbon' },
+      ])
+      .returning({ id: tracks.id })
+    const [g1, g2] = yts.map((r) => r.id)
+    const me = await freshUser('scene')
+    // 리듬 게임 장면: Pulse Unit → 시드 → Arcade Idol(K-Pop 라벨) → Rhythm Maker
+    for (let d = 2; d <= 6; d++) {
+      const t0 = ago(d)
+      await play(me.id, grid!, { at: t0 })
+      await play(me.id, seed!, { prev: grid, at: minutes(t0, 4) })
+      await play(me.id, arcade!, { prev: seed, at: minutes(t0, 8) })
+      await play(me.id, bit!, { prev: arcade, at: minutes(t0, 12) })
+    }
+    // 걸그룹은 따로 듣는다 (YouTube 곡이라 장르 없음). 시드 다음에 두 번 붙은 적은 있다 (자동 재생이 붙인 걸 그대로 들은 것처럼)
+    for (let d = 8; d <= 13; d++) {
+      await play(me.id, g1!, { at: ago(d) })
+      await play(me.id, g2!, { prev: g1, at: minutes(ago(d), 4) })
+    }
+    for (const d of [14, 15]) {
+      await play(me.id, seed!, { at: ago(d) })
+      await play(me.id, g1!, { prev: seed, at: minutes(ago(d), 4) })
+    }
+    itunesDown.on = true
+    try {
+      const recs = await recommend(me, { seeds: [seed!], exclude: [seed!], limit: 5 })
+      expect(recs.some((r) => r.trackId === arcade)).toBe(true)
+      expect(recs.some((r) => r.trackId === g1 || r.trackId === g2)).toBe(false)
+      // 장면을 끄면 장르 이름대로: K-Pop 라벨인 Arcade Idol은 막힌다
+      const labels = await withTuning({ scene: false }, () => recommend(me, { seeds: [seed!], exclude: [seed!], limit: 5 }))
+      expect(labels.some((r) => r.trackId === arcade)).toBe(false)
+    } finally {
+      itunesDown.on = false
+    }
+  })
+
   test('Deezer 라디오 제목 잇기: feat·prod는 무시, 앞부분이 같으면 같은 곡, 반주·라이브·리믹스는 다른 곡', () => {
     expect(sameTitle('Fresh Air (feat. Somebody)', 'Fresh Air')).toBe(true)
     expect(sameTitle('Enough (prod. APRO)', 'Enough')).toBe(true)
