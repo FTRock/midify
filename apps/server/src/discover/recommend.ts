@@ -29,7 +29,8 @@ import { and, eq, inArray, ne, type SQL, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { sources, tracks } from '../db/schema.ts'
 import { attachKnown, summariesByTrackIds, type TrackSummary } from '../library/tracks.ts'
-import { artistSongs, artistSongsByName, cachedArtistSongs, type ItunesTrack, loadItunesCache, SPARE } from '../sources/itunes.ts'
+import { RateLimitedError, type TakeOptions } from '../sources/http.ts'
+import { artistSongs, artistSongsByName, BACKGROUND, CACHE_ONLY, cachedArtistSongs, type ItunesTrack, loadItunesCache, localizeTracks, SPARE, WARM } from '../sources/itunes.ts'
 import { nameVariants, relatedArtists } from '../sources/ytmusic.ts'
 import { normalize } from '../match/score.ts'
 import type { User } from '../users.ts'
@@ -333,9 +334,22 @@ export async function recommend(
      * 새 곡을 잘 안 듣는 사람이라고 셋 다 들은 곡이면 '들었던 것만 추천한다'가 된다 (2026-12)
      */
     familiarMax?: number
+    /**
+     * iTunes 재료를 어떻게: live(기본) 없으면 몫 안에서 묻는다 · cache 모아 둔 것만 (없는 건 줄 세워 한가할 때) ·
+     * warm 한가할 때 줄(WARM)로 넉넉히 모아 두기만 (discover/warm.ts: 결과는 버린다)
+     */
+    itunes?: 'live' | 'cache' | 'warm'
   },
 ): Promise<Recommendation[]> {
   await loadItunesCache() // DB에 남겨 둔 추천 재료 (처음 한 번)
+  const mode = opts.itunes ?? 'live'
+  const lanes: Lanes =
+    mode === 'warm'
+      ? { artist: WARM, names: WARM, newArtists: 10, newTracks: 12, budgetMs: 20_000 }
+      : mode === 'cache'
+        ? // 묻지 않으니 몇 명이든 '물어본다' (없는 건 줄에 올라간다)
+          { artist: CACHE_ONLY, names: CACHE_ONLY, newArtists: 10, newTracks: 12, budgetMs: SIMILAR_BUDGET_MS }
+        : { artist: SPARE, names: BACKGROUND, newArtists: NEW_ARTISTS, newTracks: NEW_RADIO_TRACKS, budgetMs: SIMILAR_BUDGET_MS }
   const seeds = [...new Set(opts.seeds)].slice(0, 5)
   const limit = opts.limit ?? 10
   /** 기준 시각: 평가용 asOf가 있으면 그 전 기록만, 없으면 DB의 지금 (방금 기록된 곡도 빠짐없이) */
@@ -446,8 +460,18 @@ export async function recommend(
     acc.set(s.itunesId, cur)
   }
   /** iTunes 곡 목록을 순위대로 점수 매겨 더한다 (top: 1위 점수) */
+  /** 모은 iTunes 재료 (카탈로그 표기): 고른 곡 중 DB에 없는 곡만 끝에 한글 표기를 입힌다 */
+  const material = new Map<number, ItunesTrack>()
+  /** iTunes 재료 → 화면용: DB에 있는 곡은 DB 표기(한글)로 */
+  const summarize = async (songs: ItunesTrack[]) => {
+    for (const t of songs) material.set(t.itunesId, t)
+    const sums = await attachKnown(songs)
+    const ids = sums.filter((x) => x.trackId !== null).map((x) => x.trackId!)
+    const fromDb = ids.length ? new Map((await summariesByTrackIds(ids)).map((x) => [x.trackId!, x])) : new Map<number, TrackSummary>()
+    return sums.map((x) => (x.trackId !== null ? (fromDb.get(x.trackId) ?? x) : x))
+  }
   const addRanked = async (songs: ItunesTrack[], top: number, reason: Recommendation['reason'], decay: number) => {
-    const summaries = await attachKnown(songs)
+    const summaries = await summarize(songs)
     summaries.forEach((s, i) => {
       const t = songs[i]
       add(s, top * Math.max(0, 1 - i / decay) * genreFactor(t?.genre), reason, { artistId: t?.artistId, genre: t?.genre, released: t?.releaseDate })
@@ -467,8 +491,8 @@ export async function recommend(
   if (seeds.length) {
     const seedArtists = new Set(seedRows.map((r) => r.artistId).filter((a): a is number => !!a))
     // 비슷한 아티스트는 오래 걸릴 수 있어 먼저 출발시키고 그동안 나머지를 계산한다
-    const similar = similarArtistSongs(seeds, seedRows, seedArtists)
-    const radio = tuning.radio ? radioOf(seeds, seedRows) : null
+    const similar = similarArtistSongs(seeds, seedRows, seedArtists, lanes)
+    const radio = tuning.radio ? radioOf(seeds, seedRows, lanes) : null
 
     // 1) 전이: 시드 다음에 내가 이어 들은 곡 (넘긴 곡은 이어 들은 게 아니다)
     const notSkipped = tuning.skips ? sql`and not ${SKIPPED}` : sql``
@@ -520,10 +544,10 @@ export async function recommend(
     for (const artistId of artistIds) {
       try {
         // 창에 여유가 있을 때만 (못 받으면 2-1이 DB 곡으로): 비슷한 아티스트 · 라디오가 DB 밖의 새 곡을 데려오게 몫을 남긴다
-        await addRanked(await artistSongs(artistId, 15, SPARE), 0.9, 'artist', 20)
+        await addRanked(await artistSongs(artistId, 15, lanes.artist), 0.9, 'artist', 20)
         gotArtist.add(artistId)
       } catch (e) {
-        console.warn('[recommend] artist lookup failed:', e instanceof Error ? e.message : e)
+        if (!(e instanceof RateLimitedError)) console.warn('[recommend] artist lookup failed:', e instanceof Error ? e.message : e)
       }
     }
     // 2-1) 같은 아티스트 곡을 iTunes에서 못 받았으면 (한도가 바닥났거나, YouTube 곡이라 아티스트 id가 없으면):
@@ -626,7 +650,7 @@ export async function recommend(
           false,
         )
       }
-      const summaries = await attachKnown(r.found.map((f) => f.track))
+      const summaries = await summarize(r.found.map((f) => f.track))
       summaries.forEach((s, i) => {
         const f = r.found[i]!
         add(s, radioPts(f) * genreFactor(f.track.genre), 'similar', {
@@ -717,16 +741,32 @@ export async function recommend(
   // 30초도 안 듣고 넘긴 곡 (기록엔 없어 '안 들은 곡'으로 보인다): 자동 재생이 붙였다 넘긴 곡은 며칠, 자동 재생이면 내가 넣었다 넘긴 곡도 하루
   if (!asOf) for (const id of await quickSkipped(user.id, { autoplay: !!opts.autoplay })) excluded.add(id)
 
-  const capOver = [...new Set(opts.artistCapOver ?? queueTail)]
+  // 붙인 횟수대로 센다 (큐를 새로 시작하면 같은 곡이 다시 붙을 수 있다)
+  const capOver = opts.artistCapOver ?? queueTail
   await fillMeta([...new Set([...queueTail, ...capOver])])
 
   // 같은 노래의 다른 발매본(싱글·앨범·리마스터)은 하나로: 제외 목록에 있는 곡의 다른 버전도 뺀다
   const songKey = (t: Pick<TrackSummary, 'title' | 'artist'>) => `${normalize(t.title)}|${normalize(t.artist)}`
-  const seen = new Set((await summariesByTrackIds([...excluded])).map(songKey))
+  // 재료는 카탈로그(영문) 표기라 DB 곡은 두 표기 다 (한글 · 카탈로그)
+  const altKeys = async (ids: number[]) => {
+    const m = new Map<number, string[]>()
+    if (!ids.length) return m
+    const rows = await db
+      .select({ id: tracks.id, title: tracks.title, artist: tracks.artist, altTitle: tracks.altTitle, altArtist: tracks.altArtist })
+      .from(tracks)
+      .where(inArray(tracks.id, ids))
+    for (const r of rows) m.set(r.id, [...new Set([songKey(r), songKey({ title: r.altTitle ?? r.title, artist: r.altArtist ?? r.artist })])])
+    return m
+  }
+  const seen = new Set([...(await altKeys([...excluded])).values()].flat())
 
   // 곱하기: 취향 · 넘김 · 새 발매
   const taste = tasteP ? await tasteP : null
-  const who = (c: Scored) => artistKey(c.artistId, c.s.artist)
+  // 아티스트 열쇠: YouTube 곡(아티스트 id 없음)도 같은 이름의 iTunes 아티스트 id로 묶는다 (아니면 한 아티스트가 둘로 세어진다)
+  const idByName = new Map<string, number>()
+  for (const c of acc.values()) if (c.artistId) idByName.set(normalize(c.s.artist), c.artistId)
+  for (const m of meta.values()) if (m.artistId) idByName.set(normalize(m.artist), m.artistId)
+  const who = (c: Scored) => artistKey(c.artistId ?? idByName.get(normalize(c.s.artist)), c.s.artist)
   const factor = (c: Scored) => {
     let f = 1
     if (taste) {
@@ -770,11 +810,12 @@ export async function recommend(
 
   const cands: (Scored & { final: number; who: string; far: boolean })[] = []
   const scoreOf = (c: Scored) => c.score + c.hist * (contextFactor(c) - 1)
+  const candAlt = await altKeys([...acc.values()].map((c) => c.s.trackId).filter((id): id is number => id !== null))
   for (const c of [...acc.values()].map((c) => ({ ...c, final: scoreOf(c) * factor(c), who: who(c), far: isFar(c) })).sort((a, b) => b.final - a.final)) {
     if (c.s.trackId !== null && excluded.has(c.s.trackId)) continue
-    const key = songKey(c.s)
-    if (seen.has(key)) continue
-    seen.add(key)
+    const keys = (c.s.trackId !== null && candAlt.get(c.s.trackId)) || [songKey(c.s)]
+    if (keys.some((k) => seen.has(k))) continue
+    for (const k of keys) seen.add(k)
     cands.push(c)
   }
 
@@ -782,12 +823,18 @@ export async function recommend(
   const tailArtists = new Map<string, number>()
   for (const id of queueTail) {
     const m = meta.get(id)
-    if (m) tailArtists.set(artistKey(m.artistId, m.artist), (tailArtists.get(artistKey(m.artistId, m.artist)) ?? 0) + 1)
+    if (m) {
+      const k = artistKey(m.artistId ?? idByName.get(normalize(m.artist)), m.artist)
+      tailArtists.set(k, (tailArtists.get(k) ?? 0) + 1)
+    }
   }
   const capArtists = new Map<string, number>()
   for (const id of capOver) {
     const m = meta.get(id)
-    if (m) capArtists.set(artistKey(m.artistId, m.artist), (capArtists.get(artistKey(m.artistId, m.artist)) ?? 0) + 1)
+    if (m) {
+      const k = artistKey(m.artistId ?? idByName.get(normalize(m.artist)), m.artist)
+      capArtists.set(k, (capArtists.get(k) ?? 0) + 1)
+    }
   }
   const avoid = new Set(opts.avoid ?? [])
   const avoidTracks = new Set(opts.avoidTracks ?? [])
@@ -842,15 +889,33 @@ export async function recommend(
     if (familiar(c)) familiarCount++
     out.push({ ...c.s, score: Math.round(c.final * 100) / 100, reason: c.reason })
   }
+  // 한글 표기는 고른 곡 중 DB에 없는 곡에만, 한 번에 (재료는 카탈로그 표기로 모은다). 모아 두기(warm)는 결과를 버리니 건너뛴다
+  const unknown = out.filter((o) => o.trackId === null && material.has(o.itunesId))
+  if (unknown.length && mode !== 'warm') {
+    const local = new Map((await localizeTracks(unknown.map((o) => material.get(o.itunesId)!), BACKGROUND)).map((t) => [t.itunesId, t]))
+    for (const o of unknown) {
+      const t = local.get(o.itunesId)
+      if (t) Object.assign(o, { title: t.title, artist: t.artist, album: t.album })
+    }
+  }
   return out
+}
+
+interface Lanes {
+  artist: TakeOptions
+  names: TakeOptions
+  newArtists: number
+  newTracks: number
+  budgetMs: number
 }
 
 /** 최근 시드 셋의 Deezer 아티스트 라디오 + 비슷한 아티스트 라디오 (시간 예산 SIMILAR_BUDGET_MS 안에 온 것만, 실패하면 빈 결과) */
 function radioOf(
   seeds: number[],
   seedRows: { id: number; artistId: number | null; artist: string; altArtist: string | null }[],
+  lanes: Lanes,
 ): Promise<RadioHits> {
-  const deadline = Date.now() + SIMILAR_BUDGET_MS
+  const deadline = Date.now() + lanes.budgetMs
   const inTime = <T>(p: Promise<T>, fallback: T): Promise<T> =>
     Promise.race([
       p.catch((e) => {
@@ -863,7 +928,7 @@ function radioOf(
     .slice(0, 3)
     .map((id) => seedRows.find((r) => r.id === id))
     .filter((r) => !!r)
-  return radioSongs(recent, { inTime, newTracks: NEW_RADIO_TRACKS }).catch((e) => {
+  return radioSongs(recent, { inTime, newTracks: lanes.newTracks, want: lanes.names }).catch((e) => {
     console.warn('[recommend] radio failed:', e instanceof Error ? e.message : e)
     return { known: [], found: [], sameArtist: [], total: 0, radios: 0, asked: 0 }
   })
@@ -877,12 +942,13 @@ async function similarArtistSongs(
   seeds: number[],
   seedRows: { id: number; artistId: number | null; artist: string; videoId: string | null }[],
   seedArtists: Set<number>,
+  lanes: Lanes,
 ): Promise<{ songs: ItunesTrack[][]; hadNames: boolean; missed: string[] }> {
-  const deadline = Date.now() + SIMILAR_BUDGET_MS
+  const deadline = Date.now() + lanes.budgetMs
   const inTime = <T>(p: Promise<T>, fallback: T): Promise<T> =>
     Promise.race([
       p.catch((e) => {
-        console.warn('[recommend] similar failed:', e instanceof Error ? e.message : e)
+        if (!(e instanceof RateLimitedError)) console.warn('[recommend] similar failed:', e instanceof Error ? e.message : e)
         return fallback
       }),
       new Promise<T>((done) => setTimeout(() => done(fallback), Math.max(0, deadline - Date.now()))),
@@ -943,12 +1009,12 @@ async function similarArtistSongs(
       if (c) return Promise.resolve(c)
     }
     const unknown = vs.filter((v) => cachedArtistSongs(v) === undefined)
-    if (!unknown.length || fresh >= NEW_ARTISTS) return Promise.resolve(null)
+    if (!unknown.length || fresh >= lanes.newArtists) return Promise.resolve(null)
     fresh++
     return inTime(
       (async () => {
         for (const v of unknown) {
-          const found = await artistSongsByName(v)
+          const found = await artistSongsByName(v, lanes.names)
           if (found) return found
         }
         return null

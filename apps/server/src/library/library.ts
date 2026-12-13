@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.ts'
 import { assets, likes, playlists, plays, tracks } from '../db/schema.ts'
 import { recordQuickSkip, wasAutoAdded } from '../discover/autoplay-memory.ts'
+import { warmSeed } from '../discover/warm.ts'
 import type { User } from '../users.ts'
 import { ensureTracks, keyOf, summariesByTrackIds, type TrackSummary } from './tracks.ts'
 
@@ -180,6 +181,8 @@ export async function recordPlay(
       .limit(1)
     if (dup) return true
   }
+  // 들은 곡: 그 곡을 시드로 쓸 추천 재료를 한가할 때 모아 둔다 (오프라인으로 오래전에 들은 건 빼고)
+  if (!playedAt || now - playedAt.getTime() < 60 * 60_000) warmSeed(user, v.trackId)
   // 자동 재생이 붙인 곡을 들은 것이면 표시 (추천이 이 전이를 덜 믿는다). 오프라인 기록은 그때(playedAt) 기준
   const viaAutoplay = await wasAutoAdded(user.id, v.trackId, playedAt ?? new Date())
   await db.insert(plays).values({

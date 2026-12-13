@@ -1,10 +1,10 @@
-import { desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '../db/client.ts'
-import { likes, plays, tracks } from '../db/schema.ts'
+import { likes, plays } from '../db/schema.ts'
 import { lastAutoAdded, recentAutoAdded, recordAutoAdded, skippedAmong } from '../discover/autoplay-memory.ts'
 import { recommend, type Recommendation } from '../discover/recommend.ts'
 import { RateLimitedError } from '../sources/http.ts'
-import { itunesStatsLine, pendingWarm, prefetchArtistSongs } from '../sources/itunes.ts'
+import { itunesStatsLine, pendingWarm } from '../sources/itunes.ts'
 import type { User } from '../users.ts'
 import { addToQueue, queueFor, stateFor, type QueueState } from './service.ts'
 
@@ -69,7 +69,7 @@ async function autofillNow(user: User): Promise<AutofillResult> {
   }
   const skipped = await skippedAmong(user.id, q.trackIds.slice(Math.max(0, q.cursorIndex - 12)))
   // 큐 끝 곡들의 아티스트와 최근에 자동 재생이 붙였던 곡은 덜 (한 아티스트로만 흘러가거나 날마다 같은 곡만 붙지 않게)
-  const recs = await recommend(user, {
+  const ask = {
     seeds: autoplaySeeds(q.trackIds, q.cursorIndex, skipped),
     exclude: q.trackIds,
     recent: q.trackIds.slice(-10),
@@ -82,7 +82,16 @@ async function autofillNow(user: User): Promise<AutofillResult> {
     artistCap: 2,
     artistCapOver: await lastAutoAdded(user.id, 9),
     autoplay: true,
-  })
+  }
+  // 먼저 모아 둔 재료만으로 (iTunes 요청 0: 들은 곡마다 미리 모은다, discover/warm.ts). 새 곡이 둘도 안 나오면 그때만 몫 안에서 묻는다
+  let recs = await recommend(user, { ...ask, itunes: 'cache' })
+  let fresh = await newCount(user.id, recs.slice(0, LOW_WATER))
+  let from = 'cache'
+  if (fresh < 2) {
+    from = 'live'
+    recs = await recommend(user, { ...ask, itunes: 'live' })
+    fresh = await newCount(user.id, recs.slice(0, LOW_WATER))
+  }
   // 받기에 실패한 곡은 저절로 다시 받지 않는다: 붙이면 재생이 그 곡에서 멈춘다
   const usable = recs.filter((r) => r.status !== 'failed')
   const pick = usable.slice(0, LOW_WATER)
@@ -109,13 +118,17 @@ async function autofillNow(user: User): Promise<AutofillResult> {
   const n = Math.max(0, state.items.length - q.trackIds.length)
   const appended = state.items.slice(q.trackIds.length).map((i) => i.trackId).filter((id): id is number => id !== null)
   await recordAutoAdded(user.id, appended)
-  // 붙인 곡은 곧 시드가 된다: 그 아티스트 곡을 한가할 때 미리 받아 둔다
-  if (appended.length) {
-    const rows = await db.select({ artistId: tracks.artistId }).from(tracks).where(inArray(tracks.id, appended))
-    prefetchArtistSongs(rows.map((r) => r.artistId).filter((a): a is number => !!a))
-  }
-  why(n)
+  why(n, ` from=${from} new=${fresh}`)
   return { added: n, state }
+}
+
+/** 이 추천 중 내가 안 들은 곡 수 (DB에 없는 곡은 당연히 새 곡) */
+async function newCount(userId: number, recs: Recommendation[]): Promise<number> {
+  const ids = recs.map((r) => r.trackId).filter((id): id is number => id !== null)
+  const heard = ids.length
+    ? new Set((await db.selectDistinct({ id: plays.trackId }).from(plays).where(and(eq(plays.userId, userId), inArray(plays.trackId, ids)))).map((r) => r.id))
+    : new Set<number>()
+  return recs.filter((r) => r.trackId === null || !heard.has(r.trackId)).length
 }
 
 /** 홈 추천: 최근 들은 곡 + 좋아요를 시드로 */

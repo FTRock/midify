@@ -19,6 +19,7 @@ import { db } from '../db/client.ts'
 import { tracks } from '../db/schema.ts'
 import { normalize } from '../match/score.ts'
 import { artistRadio, deezerArtistId, deezerRelated, type RadioTrack } from '../sources/deezer.ts'
+import type { TakeOptions } from '../sources/http.ts'
 import { cachedArtistSongs, cachedSoftSearch, type ItunesTrack, searchSongsSoft } from '../sources/itunes.ts'
 import { nameVariants } from '../sources/ytmusic.ts'
 
@@ -71,6 +72,8 @@ export async function radioSongs(
     inTime: <T>(p: Promise<T>, fallback: T) => Promise<T>
     /** 처음 보는 곡을 iTunes에 몇 곡까지 물을지 */
     newTracks: number
+    /** 그 곡 검색을 어느 줄로 (sources/itunes.ts: 기본 BACKGROUND, 모아 둔 것만이면 CACHE_ONLY, 한가할 때 WARM) */
+    want?: TakeOptions
   },
 ): Promise<RadioHits> {
   const empty: RadioHits = { known: [], found: [], sameArtist: [], total: 0, radios: 0, asked: 0 }
@@ -165,7 +168,7 @@ export async function radioSongs(
     const term = termOf(i)
     if (cachedSoftSearch(term) === undefined && ask.length < opts.newTracks) ask.push(term)
   }
-  const searched = ask.length ? await opts.inTime(searchSongsSoft(ask), new Map<string, ItunesTrack[]>()) : new Map<string, ItunesTrack[]>()
+  const searched = ask.length ? await opts.inTime(searchSongsSoft(ask, 5, opts.want), new Map<string, ItunesTrack[]>()) : new Map<string, ItunesTrack[]>()
   for (const i of rest) {
     const term = termOf(i)
     const t = (searched.get(term) ?? cachedSoftSearch(term) ?? []).find((t) => matches(i, t))

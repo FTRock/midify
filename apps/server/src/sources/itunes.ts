@@ -94,13 +94,15 @@ export const SPARE: TakeOptions = { priority: 20, maxWaitMs: 0, reserveShare: 0.
  * 미뤄 둔 추천 재료를 한가할 때 받는 줄: 창의 절반은 남겨 둔다 (사람 몫 + 바로 오는 자동 재생 몫).
  * 빨리 넘기면 자동 재생이 몇 초마다 불려 그때그때 받을 몫이 모자랐다 → 못 받은 건 줄 세워 두었다가 빈 시간에 받아 DB에 남긴다
  */
-const WARM: TakeOptions = { priority: 30, maxWaitMs: 0, reserveShare: 0.5, label: 'warm' }
+export const WARM: TakeOptions = { priority: 30, maxWaitMs: 0, reserveShare: 0.5, label: 'warm' }
+/** 캐시에 있는 재료만 (요청하지 않고 바로 '몫 없음'): 자동 재생이 모아 둔 재료를 읽을 때. 없는 재료는 줄 세워 한가할 때 받는다 */
+export const CACHE_ONLY: TakeOptions = { priority: 40, maxWaitMs: 0, reserveShare: 1, label: 'cache' }
 
 /** 줄별 요청 수 (ok: 나감, limited: 몫이 없어 안 나감). 자동 재생 로그 · 테스트에서 본다 */
 export const itunesStats = { ok: {} as Record<string, number>, limited: {} as Record<string, number> }
 const bump = (m: Record<string, number>, k: string) => (m[k] = (m[k] ?? 0) + 1)
 export const itunesStatsLine = () =>
-  ['background', 'spare', 'warm'].map((k) => `${k}:${itunesStats.ok[k] ?? 0}/${itunesStats.limited[k] ?? 0}`).join(' ')
+  ['background', 'spare', 'warm', 'cache'].map((k) => `${k}:${itunesStats.ok[k] ?? 0}/${itunesStats.limited[k] ?? 0}`).join(' ')
 
 async function callAll(path: 'search' | 'lookup', params: Record<string, string>, want: TakeOptions): Promise<RawResult[]> {
   const url = new URL(`https://itunes.apple.com/${path}`)
@@ -179,6 +181,13 @@ export function searchSongs(term: string, limit = 30, signal?: AbortSignal): Pro
   })
 }
 
+/**
+ * 추천 재료 (아티스트 곡 · 이름 → 아티스트 · 곡 검색)는 카탈로그 표기 그대로 모은다: 한글 표기는 고른 곡에만 한 번에 입힌다 (localizeTracks).
+ * 재료마다 현지화를 한 번씩 더 물으면 차가운 추천 한 번이 iTunes 12회(그중 5회가 현지화)라, 분당 20회 중 추천 몫(12회)을 혼자 다 썼다 (2026-12)
+ */
+const sameStore = () => env.itunesLocaleCountry === env.itunesCountry
+const catalog = (raws: Raw[]) => raws.map((r) => fromRaw(r, undefined, sameStore()))
+
 /** 추천 재료용 곡 검색 결과 (못 찾음 = 빈 목록도 기억) */
 const softSearchCache = new TtlCache<ItunesTrack[]>(KEEP_MS, 10_000)
 
@@ -186,8 +195,8 @@ const softSearchCache = new TtlCache<ItunesTrack[]>(KEEP_MS, 10_000)
 export const cachedSoftSearch = (term: string) => softSearchCache.get(term.trim().toLowerCase())
 
 /**
- * 추천 재료용 곡 검색 여러 개 ('아티스트 제목', discover/radio.ts): 검색은 하나씩, 한글 표기는 한 번에 묶어서 (검색어 N개 → 요청 N+1).
- * 사람 몫을 남기고 뒤로 서며, 붐비거나 실패한 검색어는 결과에서 빠진다 (기억하지 않아 다음에 다시). 결과는 하루 기억
+ * 추천 재료용 곡 검색 여러 개 ('아티스트 제목', discover/radio.ts): 검색어 하나에 요청 하나.
+ * 사람 몫을 남기고 뒤로 서며, 붐비거나 실패한 검색어는 결과에서 빠진다 (줄 세워 두었다가 한가할 때). 결과는 일주일 (DB에도)
  */
 export async function searchSongsSoft(terms: string[], limit = 5, want: TakeOptions = BACKGROUND): Promise<Map<string, ItunesTrack[]>> {
   const out = new Map<string, ItunesTrack[]>()
@@ -197,34 +206,57 @@ export async function searchSongsSoft(terms: string[], limit = 5, want: TakeOpti
     if (hit) out.set(t, hit)
     else ask.push(t)
   }
-  const raws = await Promise.all(
-    ask.map((term) =>
-      call('search', { term, media: 'music', entity: 'song', country: env.itunesCountry, limit: String(limit) }, want).catch((e) => {
-        console.warn('[itunes] soft search failed:', e instanceof Error ? e.message : e)
-        if (want !== WARM) defer(`soft|${term.toLowerCase()}`, () => searchSongsSoft([term], limit, WARM))
-        return null
-      }),
-    ),
+  await Promise.all(
+    ask.map(async (term) => {
+      const key = term.toLowerCase()
+      try {
+        const list = catalog(await call('search', { term, media: 'music', entity: 'song', country: env.itunesCountry, limit: String(limit) }, want))
+        const ttl = list.length ? KEEP_MS : KEEP_MISS_MS
+        softSearchCache.set(key, list, ttl)
+        void persist(`soft|${key}`, list, ttl)
+        out.set(term, list)
+      } catch (e) {
+        if (!(e instanceof RateLimitedError)) console.warn('[itunes] soft search failed:', e instanceof Error ? e.message : e)
+        if (want !== WARM) defer(`soft|${key}`, () => searchSongsSoft([term], limit, WARM))
+      }
+    }),
   )
-  const { tracks, localized } = await localize(raws.flatMap((r) => r ?? []), want)
-  const byId = new Map(tracks.map((t) => [t.itunesId, t]))
-  ask.forEach((term, i) => {
-    const r = raws[i]
-    if (!r) return
-    const list = r.map((x) => byId.get(x.trackId)!).filter(Boolean)
-    const key = term.toLowerCase()
-    if (localized) {
-      const ttl = list.length ? KEEP_MS : KEEP_MISS_MS
-      softSearchCache.set(key, list, ttl)
-      void persist(`soft|${key}`, list, ttl)
-    } else {
-      // 한글 표기를 못 입힌 결과: 잠깐만 쓰고 한가할 때 다시
-      softSearchCache.set(key, list, 6 * 60 * 60_000)
-      if (want !== WARM) defer(`soft|${key}`, () => searchSongsSoft([term], limit, WARM), true)
-    }
-    out.set(term, list)
-  })
   return out
+}
+
+/**
+ * 고른 곡에 한글 표기를 입힌다 (DB에 없는 곡만, 한 번에 lookup 1회). 이미 입힌 곡(id 캐시)은 그대로, 붐비거나 실패하면 카탈로그 표기.
+ * 입힌 곡은 id 캐시에 들어가 큐에 넣을 때 다시 묻지 않는다
+ */
+export async function localizeTracks(list: ItunesTrack[], want: TakeOptions = BACKGROUND): Promise<ItunesTrack[]> {
+  if (sameStore()) return list
+  const need = [...new Set(list.filter((t) => !trackCache.get(String(t.itunesId))).map((t) => t.itunesId))]
+  const local = new Map<number, Raw>()
+  if (need.length) {
+    try {
+      for (const r of await call('lookup', { id: need.slice(0, 200).join(','), country: env.itunesLocaleCountry }, want)) local.set(r.trackId, r)
+    } catch (e) {
+      if (!(e instanceof RateLimitedError)) console.warn('[itunes] localize failed:', e instanceof Error ? e.message : e)
+      return list.map((t) => trackCache.get(String(t.itunesId)) ?? t)
+    }
+  }
+  return list.map((t) => {
+    const hit = trackCache.get(String(t.itunesId))
+    if (hit) return hit
+    const l = local.get(t.itunesId)
+    const title = l?.trackName ?? t.title
+    const artist = l?.artistName ?? t.artist
+    const done: ItunesTrack = {
+      ...t,
+      title,
+      artist,
+      album: l?.collectionName ?? t.album,
+      altTitle: title !== t.title ? t.title : t.altTitle,
+      altArtist: artist !== t.artist ? t.artist : t.altArtist,
+    }
+    trackCache.set(String(done.itunesId), done)
+    return done
+  })
 }
 
 /** id 목록 조회. 캐시에 없는 것만 한 번에(최대 200개) 묻는다. */
@@ -258,30 +290,22 @@ export async function lookup(ids: number[]): Promise<Map<number, ItunesTrack>> {
   return out
 }
 
-/** 아티스트의 곡들 (추천용). iTunes가 인기순에 가깝게 돌려준다. */
+/** 아티스트의 곡들 (추천용, 카탈로그 표기). iTunes가 인기순에 가깝게 돌려준다. 요청 1회 */
 export function artistSongs(artistId: number, limit = 20, want: TakeOptions = BACKGROUND): Promise<ItunesTrack[]> {
   const key = `${artistId}:${limit}`
   const hit = artistCache.get(key)
   if (hit) return Promise.resolve(hit)
-  const again = () => artistSongs(artistId, limit, WARM)
   return once(`artist:${key}`, async () => {
-    let raws: Raw[]
+    let tracks: ItunesTrack[]
     try {
-      raws = await call('lookup', { id: String(artistId), entity: 'song', limit: String(limit), country: env.itunesCountry }, want)
+      tracks = catalog(await call('lookup', { id: String(artistId), entity: 'song', limit: String(limit), country: env.itunesCountry }, want))
     } catch (e) {
-      if (want !== WARM) defer(`artist|${key}`, again)
+      if (want !== WARM) defer(`artist|${key}`, () => artistSongs(artistId, limit, WARM))
       throw e
     }
-    // 현지화도 같은 줄에서 (기본 SOFT로 물으면 추천 조회가 사람 몫을 쓴다)
-    const { tracks, localized } = await localize(raws, want)
-    if (localized) {
-      const ttl = tracks.length ? KEEP_MS : KEEP_MISS_MS
-      artistCache.set(key, tracks, ttl)
-      void persist(`artist|${key}`, tracks, ttl)
-    } else {
-      artistCache.set(key, tracks, 60_000)
-      if (want !== WARM) defer(`artist|${key}`, again, true)
-    }
+    const ttl = tracks.length ? KEEP_MS : KEEP_MISS_MS
+    artistCache.set(key, tracks, ttl)
+    void persist(`artist|${key}`, tracks, ttl)
     return tracks
   })
 }
@@ -297,9 +321,9 @@ const byNameCache = new TtlCache<ArtistSongs | null>(KEEP_MS, 5000)
 export const cachedArtistSongs = (name: string) => byNameCache.get(name.trim().toLowerCase())
 
 /**
- * 아티스트 이름 → 그 아티스트의 인기곡 (추천의 '비슷한 아티스트'용). 이름으로 곡을 찾아(1회) 결과 대부분이 한 아티스트면
+ * 아티스트 이름 → 그 아티스트의 인기곡 (추천의 '비슷한 아티스트'용, 카탈로그 표기). 이름으로 곡을 찾아(1회) 결과 대부분이 한 아티스트면
  * 그 아티스트로 본다 — 표기가 달라도('볼빨간사춘기' ↔ 'BOL4') 맞고, 흔한 이름이라 여러 아티스트가 섞이면 버린다(null).
- * 그 곡들의 한글 표기를 한 번 더 묻는다(1회). 사람 몫을 남기고 뒤로 서며, 붐비면 실패한다 (기억하지 않아 다음에 다시)
+ * 사람 몫을 남기고 뒤로 서며, 붐비면 실패한다 (줄 세워 두었다가 한가할 때)
  */
 export function artistSongsByName(name: string, want: TakeOptions = BACKGROUND): Promise<ArtistSongs | null> {
   const term = name.trim()
@@ -307,41 +331,26 @@ export function artistSongsByName(name: string, want: TakeOptions = BACKGROUND):
   if (!key) return Promise.resolve(null)
   const hit = byNameCache.get(key)
   if (hit !== undefined) return Promise.resolve(hit)
-  const again = () => artistSongsByName(term, WARM)
   return once(`artistByName:${key}`, async () => {
     let raws: Raw[]
     try {
       raws = await call('search', { term, media: 'music', entity: 'song', attribute: 'artistTerm', country: env.itunesCountry, limit: '15' }, want)
     } catch (e) {
-      if (want !== WARM) defer(`byName|${key}`, again)
+      if (want !== WARM) defer(`byName|${key}`, () => artistSongsByName(term, WARM))
       throw e
     }
     const counts = new Map<number, number>()
     for (const r of raws) if (r.artistId) counts.set(r.artistId, (counts.get(r.artistId) ?? 0) + 1)
     const best = [...counts].sort((a, b) => b[1] - a[1])[0]
-    if (!best || best[1] < Math.max(2, raws.length * 0.6)) {
-      byNameCache.set(key, null, KEEP_MISS_MS)
-      void persist(`byName|${key}`, null, KEEP_MISS_MS)
-      return null
-    }
-    // 한글 표기는 있으면 좋은 것: 붐비면 카탈로그 표기로 두고 조금만 기억한다 (한가할 때 다시)
-    const { tracks, localized } = await localize(
-      raws.filter((r) => r.artistId === best[0]),
-      want,
-    )
-    const found = { artistId: best[0], songs: tracks }
-    if (localized) {
-      byNameCache.set(key, found, KEEP_MS)
-      void persist(`byName|${key}`, found, KEEP_MS)
-    } else {
-      byNameCache.set(key, found, 6 * 60 * 60_000)
-      if (want !== WARM) defer(`byName|${key}`, again, true)
-    }
+    const found = !best || best[1] < Math.max(2, raws.length * 0.6) ? null : { artistId: best[0], songs: catalog(raws.filter((r) => r.artistId === best[0])) }
+    const ttl = found ? KEEP_MS : KEEP_MISS_MS
+    byNameCache.set(key, found, ttl)
+    void persist(`byName|${key}`, found, ttl)
     return found
   })
 }
 
-// ---------------------------------------------------------------- 추천 재료: DB에 남기기 · 미뤄 둔 걸 한가할 때 받기
+// ---------------------------------------------------------------- 추천 재료: DB에 남기기 · 한가할 때 받기
 
 let persistWarned = false
 async function persist(key: string, value: unknown, ttlMs: number) {
@@ -375,10 +384,6 @@ export function loadItunesCache(): Promise<void> {
         if (kind === 'artist') artistCache.set(k, v as ItunesTrack[], ttl)
         else if (kind === 'soft') softSearchCache.set(k, v as ItunesTrack[], ttl)
         else if (kind === 'byName') byNameCache.set(k, v as ArtistSongs | null, ttl)
-        else continue
-        // 큐에 넣을 때 id 조회도 안 하게 (현지화된 결과만 남긴다)
-        const songs = kind === 'byName' ? ((v as ArtistSongs | null)?.songs ?? []) : (v as ItunesTrack[])
-        for (const t of songs) trackCache.set(String(t.itunesId), t)
       }
       if (rows.length) console.log(`[itunes] 추천 재료 캐시 ${rows.length}개를 DB에서 읽음`)
     } catch (e) {
@@ -388,29 +393,37 @@ export function loadItunesCache(): Promise<void> {
   return loaded
 }
 
-/** 못 받은 추천 재료 (key → 다시 받기). 최근 것부터, 30분 지나면 버린다 (흐름이 지나갔다) */
-const pending = new Map<string, { at: number; run: () => Promise<unknown> }>()
-const PENDING_MAX = 300
+/**
+ * 한가할 때 할 일: 못 받은 추천 재료(key) · 들은 곡의 재료 모으기(seed, discover/warm.ts). 최근 것부터 하나씩,
+ * WARM 줄 몫이 있을 때만. 한도에 걸려 덜 끝난 일은 남겨 두었다가 다시 (tries번까지)
+ */
+interface Job {
+  at: number
+  run: () => Promise<unknown>
+  ttlMs: number
+  tries: number
+  maxTries: number
+  /** 시작하려면 WARM 줄에 이만큼 자리가 있어야 */
+  room: number
+}
+const pending = new Map<string, Job>()
+const PENDING_MAX = 400
 const PENDING_TTL_MS = 30 * 60_000
 let warmOn = Bun.env.ITUNES_WARM !== '0'
 let warmTimer: ReturnType<typeof setTimeout> | null = null
 let warmBusy = false
 
-/** soft: 결과는 있지만 덜 된 것(한글 표기 없음) → 이미 줄에 있으면 순서를 바꾸지 않는다 */
-function defer(key: string, run: () => Promise<unknown>, soft = false) {
-  if (soft && pending.has(key)) return
-  pending.delete(key)
-  pending.set(key, { at: Date.now(), run })
-  while (pending.size > PENDING_MAX) pending.delete(pending.keys().next().value!)
-  kickWarm(0)
+function defer(key: string, run: () => Promise<unknown>) {
+  deferJob(key, run)
 }
 
-/** 곧 시드가 될 곡(자동 재생이 방금 붙인 곡)의 아티스트 곡을 한가할 때 미리 (recommend.ts가 묻는 것과 같은 키) */
-export function prefetchArtistSongs(artistIds: number[], limit = 15) {
-  for (const id of new Set(artistIds)) {
-    if (artistCache.get(`${id}:${limit}`)) continue
-    defer(`artist|${id}:${limit}`, () => artistSongs(id, limit, WARM), true)
-  }
+/** 한가할 때 할 일을 줄에 (같은 key면 하나로, 맨 뒤 = 다음 차례로) */
+export function deferJob(key: string, run: () => Promise<unknown>, o: { ttlMs?: number; maxTries?: number; room?: number } = {}) {
+  const cur = pending.get(key)
+  pending.delete(key)
+  pending.set(key, { at: Date.now(), run, ttlMs: o.ttlMs ?? PENDING_TTL_MS, tries: cur?.tries ?? 0, maxTries: o.maxTries ?? 3, room: o.room ?? 2 })
+  while (pending.size > PENDING_MAX) pending.delete(pending.keys().next().value!)
+  kickWarm(0)
 }
 
 function kickWarm(delay: number) {
@@ -425,19 +438,23 @@ async function pumpWarm() {
   try {
     while (pending.size && warmOn) {
       const [key, job] = [...pending].at(-1)!
-      if (Date.now() - job.at > PENDING_TTL_MS) {
+      if (Date.now() - job.at > job.ttlMs) {
         pending.delete(key)
         continue
       }
-      // 요청 하나 + 한글 표기 하나: 둘 다 받을 자리가 있을 때만
-      if (limiter.room(WARM) < 2) break
+      if (limiter.room(WARM) < job.room) break
+      const missedBefore = itunesStats.limited.warm ?? 0
       try {
         await job.run()
-        pending.delete(key)
       } catch (e) {
-        if (e instanceof RateLimitedError) break
-        pending.delete(key) // 없는 곡 · 망 오류: 다음 추천이 다시 물으면 그때
+        if (!(e instanceof RateLimitedError)) {
+          pending.delete(key) // 없는 곡 · 망 오류: 다음에 다시 필요하면 그때
+          continue
+        }
       }
+      // 한도 때문에 덜 끝났으면 남겨 둔다 (다음엔 받은 건 캐시라 남은 것만 묻는다)
+      if ((itunesStats.limited.warm ?? 0) > missedBefore && pending.get(key) === job && ++job.tries < job.maxTries) break
+      if (pending.get(key) === job) pending.delete(key)
     }
   } finally {
     warmBusy = false
@@ -445,10 +462,10 @@ async function pumpWarm() {
   kickWarm(Math.max(50, Math.round(limiter.windowMs / 12)))
 }
 
-/** 미뤄 둔 추천 재료 수 (로그 · 테스트) */
+/** 줄에 남은 일 수 (로그 · 테스트) */
 export const pendingWarm = () => pending.size
 
-/** 테스트: 한도를 바꾸고(창 길이도) 메모리 캐시 · 줄 · 통계를 비운다 (재시작 흉내). warm: 미뤄 둔 걸 받을지 */
+/** 테스트: 한도를 바꾸고(창 길이도) 메모리 캐시 · 줄 · 통계를 비운다 (재시작 흉내). warm: 줄의 일을 할지 */
 export function _resetItunesForTest(o: { perMinute?: number; windowMs?: number; warm?: boolean } = {}) {
   limiter = new RateLimiter(o.perMinute ?? env.itunesPerMinute, o.windowMs ?? 60_000)
   for (const c of [searchCache, trackCache, artistCache, softSearchCache, byNameCache, linkCache, artistPageCache, albumPageCache]) c.clear()

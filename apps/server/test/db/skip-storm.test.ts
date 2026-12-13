@@ -110,6 +110,32 @@ describe('자동 재생: 출처 · 빨리 넘김 기억 (DB)', () => {
 })
 
 describe('iTunes 추천 재료: DB에 남기고, 못 받은 건 한가할 때', () => {
+  test('요청 수: 차가운 추천 한 번은 아티스트 · 이름 · 곡 검색 하나씩에 한글 표기는 고른 곡에만 한 번, 모아 둔 것만 읽으면 0', async () => {
+    const ids = await ensureTracks([rid(5, 0), rid(6, 0)])
+    await matched(ids.map(Number))
+    const me = await freshUser('cost')
+    await db.delete(itunesCache)
+    _resetItunesForTest({ perMinute: 100_000, warm: false })
+    const kind = (l: string) => (l.includes('attribute=artistTerm') ? 'byName' : l.includes('/search') ? 'soft' : l.includes('entity=song') ? 'artist' : 'localize')
+    const count = async (itunes: 'live' | 'cache') => {
+      const before = netLog.length
+      const recs = await recommend(me, { seeds: ids.map(Number).reverse(), limit: 6, familiarMax: 1 / 3, autoplay: true, itunes })
+      const calls = netLog.slice(before).filter((l) => l.startsWith('itunes.apple.com'))
+      const by: Record<string, number> = {}
+      for (const l of calls) by[kind(l)] = (by[kind(l)] ?? 0) + 1
+      return { recs, total: calls.length, by }
+    }
+    const cold = await count('live')
+    console.log(`[cost] 차가운 추천 iTunes ${cold.total}회 ${JSON.stringify(cold.by)}`)
+    expect(cold.recs.length).toBeGreaterThan(0)
+    expect(cold.by.localize ?? 0).toBeLessThanOrEqual(1) // 예전: 재료마다 한 번씩 (이 장면에서 5회)
+    expect(cold.total).toBeLessThanOrEqual(8) // 예전 12회 = 분당 추천 몫 전부
+    // 같은 시드로 다시: 모아 둔 것만 읽으면 요청이 없다 (고른 곡 한글 표기도 이미 했다)
+    const warm = await count('cache')
+    expect(warm.total).toBe(0)
+    expect(warm.recs.length).toBeGreaterThan(0)
+  })
+
   test('한도가 차서 못 받은 아티스트 곡은 줄 세웠다가 받고, 다시 켜도(메모리 비움) DB에서 읽어 iTunes를 다시 묻지 않는다', async () => {
     _resetItunesForTest({ perMinute: 5, windowMs: 400, warm: true })
     // 사람 몫까지 다 씀 → 추천 재료(SPARE)는 못 받는다
@@ -138,6 +164,8 @@ describe('iTunes 추천 재료: DB에 남기고, 못 받은 건 한가할 때', 
 
 describe('빨리 넘기기 폭주 (한도 그대로)', () => {
   test('26곡을 연달아 넘겨도(가끔 끝까지) 자동 재생은 매번 3곡: 같은 장면 · 셋 중 들은 곡 하나까지 · 넘긴 곡 다시 없음 · 한 아티스트 9곡에 둘까지, 재시작해도', async () => {
+    // 차갑게 시작: 앞 테스트가 같은 장면 재료를 모아 두었다
+    await db.delete(itunesCache)
     _resetItunesForTest({ perMinute: SPAN, windowMs: WINDOW, warm: true })
     _setQuickSkipMs(WINDOW / 2) // 운영의 30초 ≈ 창(1분)의 절반
     const me = await freshUser('storm')
@@ -162,7 +190,9 @@ describe('빨리 넘기기 폭주 (한도 그대로)', () => {
     const genreOf = async (ids: number[]) => new Map((await db.select({ id: tracks.id, genre: tracks.genre, artist: tracks.artist }).from(tracks).where(inArray(tracks.id, ids))).map((r) => [r.id, r]))
 
     const skippedAt = new Map<number, number>() // 넘긴 곡 → 몇 번째 넘김
-    const fills: { step: number; ids: number[] }[] = []
+    const fills: { step: number; ids: number[]; asked: number }[] = []
+    // 자동 재생이 직접 보낸 iTunes 요청 (한가할 때 모으기 WARM 빼고)
+    const direct = () => Object.entries(itunesStats.ok).reduce((n, [k, v]) => n + (k === 'warm' ? 0 : v), 0)
     let state = await addToQueue(me, [rid(0, 0), rid(1, 0), rid(2, 0)], 'replace')
     let cursor = 0
     await setCursor(me, { version: state.version, index: 0, positionSec: 0 })
@@ -189,17 +219,18 @@ describe('빨리 넘기기 폭주 (한도 그대로)', () => {
       cursor++
       await setCursor(me, { version: state.version, index: cursor, positionSec: 0 })
       const remaining = state.items.length - 1 - cursor
+      const asked0 = direct()
       const r = await autofill(me)
       if (remaining < 3) {
         expect(r.added).toBe(3)
-        fills.push({ step, ids: r.state.items.slice(state.items.length).map((i) => i.trackId!) })
+        fills.push({ step, ids: r.state.items.slice(state.items.length).map((i) => i.trackId!), asked: direct() - asked0 })
         await matched(fills.at(-1)!.ids)
       } else expect(r.added).toBe(0)
       state = r.state
     }
     const all = fills.flatMap((f) => f.ids)
     const meta = await genreOf(all)
-    console.log('[storm] ' + fills.map((f) => `${f.step}: ` + f.ids.map((id) => `${meta.get(id)?.artist.slice(-1)}${heard.has(id) ? '*' : ''}`).join(',')).join(' | '))
+    console.log('[storm] ' + fills.map((f) => `${f.step}(${f.asked}): ` + f.ids.map((id) => `${meta.get(id)?.artist.slice(-1)}${heard.has(id) ? '*' : ''}`).join(',')).join(' | '))
     for (const id of all) if (meta.get(id)?.genre === 'K-Pop') kpopTrack.add(id)
     // 같은 장면 (리듬 게임 곡 뒤에 K-Pop 없음)
     expect([...kpopTrack]).toEqual([])
@@ -218,8 +249,10 @@ describe('빨리 넘기기 폭주 (한도 그대로)', () => {
     expect(calls.filter((l) => l.includes('attribute=artistTerm')).length).toBeGreaterThan(0)
     expect(calls.filter((l) => !l.includes('attribute=artistTerm')).length).toBeGreaterThan(0)
     expect(all.filter((id) => !heard.has(id)).length).toBeGreaterThanOrEqual(Math.ceil(all.length * 0.6))
-    // 정말 한도에 걸린 상황이었다 (운영처럼 추천 재료 요청이 몫이 없어 안 나간 적이 있다)
-    expect((firstHalf.limited.background ?? 0) + (firstHalf.limited.spare ?? 0)).toBeGreaterThan(0)
+    // 재료는 들은 곡마다 한가할 때 모은다: 처음 몇 번 뒤로는 자동 재생이 직접 묻는 건 고른 곡 한글 표기 정도 (재시작 뒤 첫 번은 다시 모을 수 있다)
+    const settled = fills.filter((f) => f.step >= 5 && f.step !== 13)
+    console.log(`[storm] 자동 재생이 직접 보낸 iTunes 요청: ${fills.map((f) => f.asked).join(',')}`)
+    expect(settled.reduce((n, f) => n + f.asked, 0) / settled.length).toBeLessThanOrEqual(2)
     // 받은 재료는 DB에 남아 있다
     const [cached] = [...(await db.execute<{ n: number }>(sql`select count(*)::int as n from itunes_cache`))]
     expect(cached!.n).toBeGreaterThan(0)
