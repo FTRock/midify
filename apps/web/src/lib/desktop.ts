@@ -10,6 +10,7 @@ import { player, engine } from '../player/store.ts'
 import { isLiked, me, setRepeat, toggleLike } from './library.ts'
 import { currentIndex, jumpTo, queue, retryTrack, setShuffle, shuffleOn } from './queue.ts'
 import { muted, setVolume, volume } from './volume.ts'
+import { lang } from './i18n.ts'
 
 /** 앱이 페이지마다 먼저 넣어 두는 정보 (windows/src-tauri/src/shell.rs) */
 export type DesktopInfo = { platform: 'windows'; version: string; build: number; server: string }
@@ -88,6 +89,8 @@ function snapshot() {
   const q = queue()
   return {
     ua: navigator.userAgent,
+    /** 화면 언어: 앱이 트레이·미니 플레이어 글자를 같은 언어로 맞춘다 (예전 판은 무시한다) */
+    lang: lang(),
     hidden: document.hidden,
     item: it
       ? {

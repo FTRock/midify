@@ -6,7 +6,7 @@ import { api, ApiError, unwrap } from '../lib/api.ts'
 import { COUNTRIES } from '../lib/format.ts'
 import { me, setYoutubeSource, updateMe } from '../lib/library.ts'
 import { desktopApp, desktopInfo, desktopUpdate } from '../lib/desktop.ts'
-import { fetchDesktopApp, fmtMB, WINDOWS_HOWTO } from '../lib/platform.ts'
+import { fetchDesktopApp, fmtMB } from '../lib/platform.ts'
 import { createQ } from '../lib/query.ts'
 import { setHelpOpen, setSingleKeys, singleKeys } from '../lib/keys.ts'
 import { askConfirm, toast } from '../lib/ui.ts'
@@ -16,6 +16,7 @@ import { QueueView } from '../components/QueueView.tsx'
 import { YoutubeBadge } from '../components/SourceBadge.tsx'
 import { SoundSettings } from '../components/SoundSettings.tsx'
 import { player } from '../player/store.ts'
+import { LANG_NAME, LANGS, langPref, setLang, tr, type Lang } from '../lib/i18n.ts'
 
 const DEV_COOKIE = 'midify_dev_user'
 
@@ -27,7 +28,7 @@ function switchUser(name: string) {
 }
 
 async function logout() {
-  if (!(await askConfirm({ title: '로그아웃할까요?', body: '다시 들어오려면 아이디와 비밀번호가 필요해요. 이 기기에 저장한 곡도 지워져요.', confirm: '로그아웃' }))) return
+  if (!(await askConfirm({ title: tr('set.signOutTitle'), body: tr('set.signOutBody'), confirm: tr('set.signOut') }))) return
   await api.auth.logout.post().catch(() => {})
   await forgetUser().catch(() => {}) // 이 기기에 저장한 곡·기록은 다음 사람이 보지 못하게
   location.replace('/') // 새로 열면 로그인 화면
@@ -45,16 +46,16 @@ function PasswordForm(p: { onDone: () => void }) {
   const submit = async (e: Event) => {
     e.preventDefault()
     if (busy()) return
-    if (next().length < 8) return setError('새 비밀번호는 8자 이상으로 정해 주세요')
-    if (next() !== again()) return setError('새 비밀번호가 서로 달라요')
+    if (next().length < 8) return setError(tr('set.pw.tooShort'))
+    if (next() !== again()) return setError(tr('set.pw.mismatch'))
     setBusy(true)
     setError(null)
     try {
       await unwrap(api.me.password.post({ current: current(), next: next() }))
-      toast('비밀번호를 바꿨어요. 다른 기기는 로그아웃됐어요')
+      toast(tr('set.pw.done'))
       p.onDone()
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '바꾸지 못했어요. 잠시 후 다시 해 주세요')
+      setError(err instanceof ApiError ? err.message : tr('set.pw.failed'))
     } finally {
       setBusy(false)
     }
@@ -63,18 +64,18 @@ function PasswordForm(p: { onDone: () => void }) {
   return (
     <form class="flex flex-col gap-2 border-b border-line pt-1 pb-4" onSubmit={submit}>
       <input type="text" name="username" autocomplete="username" value={me()?.identity ?? ''} readOnly hidden />
-      <input class={input} type="password" autocomplete="current-password" aria-label="지금 비밀번호" placeholder="지금 비밀번호" value={current()} onInput={(e) => setCurrent(e.currentTarget.value)} />
-      <input class={input} type="password" autocomplete="new-password" aria-label="새 비밀번호" placeholder="새 비밀번호 (8자 이상)" value={next()} onInput={(e) => setNext(e.currentTarget.value)} />
-      <input class={input} type="password" autocomplete="new-password" aria-label="새 비밀번호 확인" placeholder="새 비밀번호 한 번 더" value={again()} onInput={(e) => setAgain(e.currentTarget.value)} />
+      <input class={input} type="password" autocomplete="current-password" aria-label={tr('set.pw.current')} placeholder={tr('set.pw.current')} value={current()} onInput={(e) => setCurrent(e.currentTarget.value)} />
+      <input class={input} type="password" autocomplete="new-password" aria-label={tr('set.pw.new')} placeholder={tr('set.pw.newHint')} value={next()} onInput={(e) => setNext(e.currentTarget.value)} />
+      <input class={input} type="password" autocomplete="new-password" aria-label={tr('set.pw.again')} placeholder={tr('set.pw.againHint')} value={again()} onInput={(e) => setAgain(e.currentTarget.value)} />
       <Show when={error()}>
         <p class="text-sm text-red-300">{error()}</p>
       </Show>
       <div class="mt-1 flex gap-2">
         <button class="rounded-lg bg-fg px-4 py-2 text-sm font-semibold text-bg disabled:opacity-40" disabled={busy() || !current() || !next() || !again()}>
-          {busy() ? '바꾸는 중…' : '바꾸기'}
+          {busy() ? tr('set.pw.changing') : tr('set.pw.change')}
         </button>
         <button type="button" class="rounded-lg px-3 py-2 text-sm text-dim hover:text-fg" onClick={() => p.onDone()}>
-          취소
+          {tr('common.cancel')}
         </button>
       </div>
     </form>
@@ -96,27 +97,27 @@ export function SettingsPage() {
 
   return (
     <div class="mx-auto w-full max-w-2xl pb-10">
-      <PageTitle>설정</PageTitle>
+      <PageTitle>{tr('nav.settings')}</PageTitle>
       <div class="px-4 md:px-8">
         {/* 개발 모드는 로그인 없이 들어오므로 로그아웃할 게 없다 */}
         <Show when={me() && !me()!.dev}>
           <div class={row}>
             <div>
-              <div class="font-medium">계정</div>
-              <div class="text-sm text-faint">{me()?.identity}로 로그인함</div>
+              <div class="font-medium">{tr('set.account')}</div>
+              <div class="text-sm text-faint">{tr('set.signedInAs', me()?.identity ?? '')}</div>
             </div>
             <button class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => void logout()}>
-              로그아웃
+              {tr('set.signOut')}
             </button>
           </div>
           <div class={changingPw() ? row.replace('border-b border-line', '') : row}>
             <div>
-              <div class="font-medium">비밀번호</div>
-              <div class="text-sm text-faint">바꾸면 다른 기기는 모두 로그아웃돼요</div>
+              <div class="font-medium">{tr('common.password')}</div>
+              <div class="text-sm text-faint">{tr('set.passwordSub')}</div>
             </div>
             <Show when={!changingPw()}>
               <button class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => setChangingPw(true)}>
-                변경
+                {tr('common.change')}
               </button>
             </Show>
           </div>
@@ -128,18 +129,18 @@ export function SettingsPage() {
         <Show when={me()?.admin}>
           <div class={row}>
             <div>
-              <div class="font-medium">계정 관리</div>
-              <div class="text-sm text-faint">친구에게 아이디·비밀번호 발급, 재발급, 삭제</div>
+              <div class="font-medium">{tr('set.admin')}</div>
+              <div class="text-sm text-faint">{tr('set.adminSub')}</div>
             </div>
             <RouteLink href={adminHref} class="rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]">
-              열기
+              {tr('common.open')}
             </RouteLink>
           </div>
         </Show>
 
         <div class={row}>
           <div>
-            <div class="font-medium">이름</div>
+            <div class="font-medium">{tr('common.name')}</div>
             <div class="text-sm text-faint">{me()?.identity}</div>
           </div>
           <form
@@ -151,7 +152,7 @@ export function SettingsPage() {
               void updateMe({ name: n }).then((ok) => {
                 if (!ok) return // 적던 이름은 그대로 둔다
                 setName(null)
-                toast(`이름을 바꿨어요: ${n}`)
+                toast(tr('common.renamed', n))
               })
             }}
           >
@@ -159,13 +160,37 @@ export function SettingsPage() {
               class="w-40 rounded-lg border border-line bg-raise px-3 py-1.5 text-sm outline-none focus:border-accent"
               value={me()?.name ?? ''}
               onInput={(e) => setName(e.currentTarget.value)}
-              aria-label="이름"
+              aria-label={tr('common.name')}
               maxLength={40}
             />
             <Show when={name() !== null && name() !== me()?.name}>
-              <button class="rounded-lg bg-fg px-3 text-sm font-semibold text-bg">저장</button>
+              <button class="rounded-lg bg-fg px-3 text-sm font-semibold text-bg">{tr('common.save')}</button>
             </Show>
           </form>
+        </div>
+
+        <div class={row}>
+          <div>
+            <div class="font-medium">{tr('set.language')}</div>
+            <div class="text-sm text-faint">{tr('set.languageSub')}</div>
+          </div>
+          <select
+            class="rounded-lg border border-line bg-raise px-3 py-1.5 text-sm outline-none"
+            aria-label={tr('set.language')}
+            onChange={(e) => setLang((e.currentTarget.value || null) as Lang | null)}
+            data-testid="language-select"
+          >
+            <option value="" selected={!langPref()}>
+              {tr('set.languageAuto')}
+            </option>
+            <For each={LANGS}>
+              {(l) => (
+                <option value={l} lang={l} selected={langPref() === l}>
+                  {LANG_NAME[l]}
+                </option>
+              )}
+            </For>
+          </select>
         </div>
 
         <div class="border-b border-line py-4">
@@ -174,8 +199,8 @@ export function SettingsPage() {
 
         <label class={row}>
           <div>
-            <div class="font-medium">자동 재생</div>
-            <div class="text-sm text-faint">큐가 끝나갈 때 어울리는 곡을 이어서 틀어요</div>
+            <div class="font-medium">{tr('queue.autoplay')}</div>
+            <div class="text-sm text-faint">{tr('set.autoplaySub')}</div>
           </div>
           <input
             type="checkbox"
@@ -188,9 +213,9 @@ export function SettingsPage() {
         <label class={row}>
           <div>
             <div class="flex items-center gap-2 font-medium">
-              YouTube 소스 사용 <YoutubeBadge />
+              {tr('set.youtube')} <YoutubeBadge />
             </div>
-            <div class="text-sm text-faint">검색에 YouTube 영상도 곡으로 섞어 보여줘요. iTunes에 없는 곡도 듣고 담을 수 있어요 (이름은 영상 제목에서 와요)</div>
+            <div class="text-sm text-faint">{tr('set.youtubeSub')}</div>
           </div>
           <input
             type="checkbox"
@@ -205,13 +230,13 @@ export function SettingsPage() {
 
         <div class={row}>
           <div>
-            <div class="font-medium">홈 차트 국가</div>
-            <div class="text-sm text-faint">홈과 추천에 쓰는 인기 차트</div>
+            <div class="font-medium">{tr('set.chartCountry')}</div>
+            <div class="text-sm text-faint">{tr('set.chartCountrySub')}</div>
           </div>
           <select
             class="rounded-lg border border-line bg-raise px-3 py-1.5 text-sm outline-none"
             value={me()?.settings.chartCountry ?? 'kr'}
-            aria-label="홈 차트 국가"
+            aria-label={tr('set.chartCountry')}
             onChange={(e) => void updateMe({ settings: { chartCountry: e.currentTarget.value as never } })}
           >
             <For each={Object.entries(COUNTRIES)}>{([c, v]) => <option value={c}>{`${v.flag} ${v.name}`}</option>}</For>
@@ -222,8 +247,8 @@ export function SettingsPage() {
         <div class={`${row.replace(/^flex /, '')} hidden md:flex`}>
           <label class="flex min-w-0 flex-1 items-center justify-between gap-4">
             <div>
-              <div class="font-medium">한 글자 단축키</div>
-              <div class="text-sm text-faint">K·L·F·Q·Y·/ 같은 키 하나로 조작해요. 끄면 스페이스·방향키만 남아요</div>
+              <div class="font-medium">{tr('set.singleKeys')}</div>
+              <div class="text-sm text-faint">{tr('set.singleKeysSub')}</div>
             </div>
             <input
               type="checkbox"
@@ -233,7 +258,7 @@ export function SettingsPage() {
             />
           </label>
           <button class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]" onClick={() => setHelpOpen(true)}>
-            단축키 보기
+            {tr('keys.help')}
           </button>
         </div>
 
@@ -243,8 +268,8 @@ export function SettingsPage() {
         <Show when={desktopUpdate()?.island !== undefined}>
           <label class={row}>
             <div>
-              <div class="font-medium">화면 위 오버레이</div>
-              <div class="text-sm text-faint">지금 곡을 화면 위 가운데에 작게 띄워요. 마우스를 올리면 커지고, 전체 화면 앱 위에선 숨어요</div>
+              <div class="font-medium">{tr('set.overlay')}</div>
+              <div class="text-sm text-faint">{tr('set.overlaySub')}</div>
             </div>
             <input
               type="checkbox"
@@ -258,9 +283,9 @@ export function SettingsPage() {
           {(m) => (
             <div class={macHint() ? row.replace('border-b border-line', '') : row}>
               <div class="min-w-0">
-                <div class="font-medium">{m().os === 'mac' ? 'Mac 앱' : 'Windows 앱'}</div>
+                <div class="font-medium">{m().os === 'mac' ? tr('set.macApp') : tr('set.windowsApp')}</div>
                 <div class="text-sm text-faint">
-                  {m().os === 'mac' ? '메뉴바·노치에서 바로 보는 맥 전용 앱' : '창을 닫아도 트레이에서 계속 듣는 Windows 앱'} ·{' '}
+                  {m().os === 'mac' ? tr('set.macAppSub') : tr('set.windowsAppSub')} ·{' '}
                   {m().version ? `v${m().version} · ` : ''}
                   {fmtMB(m().size)}
                 </div>
@@ -271,7 +296,7 @@ export function SettingsPage() {
                 class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm hover:bg-white/[0.12]"
                 onClick={() => setMacHint(true)}
               >
-                받기
+                {tr('set.getApp')}
               </a>
             </div>
           )}
@@ -279,15 +304,15 @@ export function SettingsPage() {
         <Show when={macHint()}>
           <p class="border-b border-line pb-4 text-sm leading-relaxed text-dim" role="status">
             {macApp()?.os === 'windows'
-              ? WINDOWS_HOWTO
-              : '받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어서 아이디·비밀번호만 넣으면 돼요.'}
+              ? tr('set.windowsHowto')
+              : tr('set.macHowto')}
           </p>
         </Show>
 
         <Show when={me()?.dev}>
           <div class="mt-8 rounded-xl border border-dashed border-line p-4">
-            <div class="font-medium">개발: 사용자 바꾸기</div>
-            <p class="mt-1 text-sm text-faint">운영 서버에선 관리자가 발급한 아이디로 로그인해요. 개발 서버에선 쿠키로 친구 흉내.</p>
+            <div class="font-medium">{tr('set.dev')}</div>
+            <p class="mt-1 text-sm text-faint">{tr('set.devSub')}</p>
             <div class="mt-3 flex flex-wrap gap-2">
               <For each={devUsers.data ?? []}>
                 {(u) => (
@@ -305,10 +330,10 @@ export function SettingsPage() {
                   switchUser((e.currentTarget.elements.namedItem('u') as HTMLInputElement).value)
                 }}
               >
-                <input name="u" placeholder="새 사용자" class="w-32 rounded-full border border-line bg-raise px-3 py-1.5 text-sm outline-none focus:border-accent" />
+                <input name="u" placeholder={tr('set.devNew')} class="w-32 rounded-full border border-line bg-raise px-3 py-1.5 text-sm outline-none focus:border-accent" />
               </form>
             </div>
-            <div class="mt-3 text-xs text-faint">재생 방식: {player.mode}</div>
+            <div class="mt-3 text-xs text-faint">{tr('set.devMode', player.mode ?? '–')}</div>
           </div>
         </Show>
       </div>
@@ -320,7 +345,7 @@ export function SettingsPage() {
 export function QueuePage() {
   return (
     <div class="pb-10">
-      <PageTitle>재생 목록</PageTitle>
+      <PageTitle>{tr('nav.queue')}</PageTitle>
       <div class="px-2 md:px-6">
         <QueueView />
       </div>
@@ -335,33 +360,33 @@ function DesktopAppRow(p: { row: string }) {
     const s = u()
     const info = desktopInfo()
     // 빌드 번호도: 버전 글자가 같아도 업데이트됐는지 보이게
-    const cur = `v${info?.version ?? '?'}${info?.build ? ` (빌드 ${info.build})` : ''}`
+    const cur = tr('update.build', info?.version ?? '?', info?.build)
     switch (s?.phase) {
       case 'checking':
-        return `${cur} · 확인하는 중…`
+        return `${cur} · ${tr('update.checking')}`
       case 'downloading':
-        return `${cur} · 새 버전 받는 중 ${Math.round((s.progress ?? 0) * 100)}%`
+        return `${cur} · ${tr('update.downloading', Math.round((s.progress ?? 0) * 100))}`
       case 'ready':
-        return `${cur} · 새 버전 v${s.version} 준비됨 — 다시 시작하면 바뀌어요`
+        return `${cur} · ${tr('update.ready', s.version ?? '?')}`
       case 'manual':
-        return `${cur} · 새 버전 v${s.version}: ${s.message ?? '설치 파일을 받아 주세요'}`
+        return `${cur} · ${tr('update.manual', s.version ?? '?', s.message)}`
       case 'installing':
-        return `${cur} · 설치하는 중…`
+        return `${cur} · ${tr('update.installing')}`
       case 'upToDate':
-        return `${cur} · 최신 버전이에요`
+        return `${cur} · ${tr('update.latest')}`
       case 'failed':
-        return `${cur} · ${s.message ?? '업데이트하지 못했어요'}`
+        return `${cur} · ${s.message ?? tr('update.failed')}`
       case 'disabled':
-        return `${cur} · 개발 빌드 (자동 업데이트 꺼짐)`
+        return `${cur} · ${tr('update.disabled')}`
       default:
-        return `${cur} · 새 버전이 나오면 스스로 받아서 끌 때 바꿔요`
+        return `${cur} · ${tr('update.auto')}`
     }
   }
   const busy = () => ['checking', 'downloading', 'installing', 'disabled'].includes(u()?.phase ?? '')
   return (
     <div class={p.row}>
       <div class="min-w-0">
-        <div class="font-medium">Windows 앱</div>
+        <div class="font-medium">{tr('set.windowsApp')}</div>
         <div class="text-sm text-faint">{line()}</div>
       </div>
       <button
@@ -369,7 +394,7 @@ function DesktopAppRow(p: { row: string }) {
         disabled={busy()}
         onClick={() => desktopApp(u()?.phase === 'ready' ? 'install' : 'check')}
       >
-        {u()?.phase === 'ready' ? '다시 시작' : '업데이트 확인'}
+        {u()?.phase === 'ready' ? tr('update.restart') : tr('update.check')}
       </button>
     </div>
   )

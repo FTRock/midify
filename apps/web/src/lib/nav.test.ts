@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { catalogHref, chainOf, historyHref, legacyPath, MAX_CATALOG, nodesOf, parentOf, tabOf, titleOf } from './nav.ts'
+import { setLang } from './i18n.ts'
 
 test('주소가 곧 트리: 부모는 마지막 마디를 뗀 주소', () => {
   expect(parentOf('/')).toBeNull()
@@ -80,6 +81,7 @@ test('예전(평평한) 주소 → 새 주소', () => {
 })
 
 test('화면 이름', () => {
+  setLang('ko')
   expect(titleOf('/')).toBe('홈')
   expect(titleOf('/search/history')).toBe('재생 기록')
   expect(titleOf('/search/artist/1')).toBe('아티스트')

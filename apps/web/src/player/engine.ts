@@ -17,6 +17,7 @@ import type { QueueItem, QueueState } from '@midify/server'
 import type Hls from 'hls.js'
 import { detectOS } from '../lib/platform.ts'
 import { locate } from './timeline.ts'
+import { tr } from '../lib/i18n.ts'
 
 type TimelineEntry = QueueState['timeline'][number]
 
@@ -119,7 +120,7 @@ export function pickMode(audio: HTMLMediaElement): PlaybackMode {
   if (isAppleWebKit() && native) return 'native'
   if ('MediaSource' in window || 'ManagedMediaSource' in window) return 'hlsjs'
   if (native) return 'native'
-  throw new Error('이 브라우저는 HLS 재생을 지원하지 않습니다')
+  throw new Error(tr('play.noHls'))
 }
 
 /** iOS 오디오 잠금 해제용 짧은 무음 WAV */
@@ -1008,7 +1009,7 @@ export class PlayerEngine {
     if (!src) return false
     const items = q.items.filter((it) => src.has(it.trackId))
     if (!items.length) {
-      this.emit({ error: '오프라인이에요. 저장한 곡이 없어서 재생할 수 없어요' })
+      this.emit({ error: tr('offline.nothingToPlay') })
       return false
     }
     let start = items.findIndex((it) => it.index >= qi)
@@ -1026,7 +1027,7 @@ export class PlayerEngine {
     const seq = ++this.#localSeq
     const put = (url: string | null) => {
       if (seq !== this.#localSeq || this.#local !== l) return // 그새 다른 곡을 고름
-      if (!url) return void this.emit({ error: '저장한 파일을 찾지 못했어요. 설정에서 다시 저장해 주세요' })
+      if (!url) return void this.emit({ error: tr('offline.fileMissing') })
       this.#pendingSeek = offset > 0.5 ? offset : null
       this.audio.src = url
       // 곡 끝(ended)에서 부르면 이미 만들어 둔 URL이라 여기까지 기다림 없이 온다: iOS 백그라운드에서도 이어지게

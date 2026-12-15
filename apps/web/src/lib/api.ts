@@ -2,6 +2,7 @@ import { treaty } from '@elysia/eden'
 // 타입만 가져온다: 서버 런타임 코드는 번들에 들어오지 않는다.
 import type { App } from '@midify/server'
 import { isGatewayStatus, reportFailure, reportOk } from './net.ts'
+import { serverMessage } from './i18n.ts'
 
 export const api = treaty<App>(location.origin).api
 
@@ -10,8 +11,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly body: unknown,
   ) {
-    const b = body as { message?: string } | string | null
-    super(typeof b === 'string' ? b : (b?.message ?? `HTTP ${status}`))
+    super(serverMessage(body) ?? `HTTP ${status}`)
   }
   /** 429일 때 서버가 알려준 재시도 대기(초) */
   get retryAfterSec(): number | null {

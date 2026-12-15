@@ -16,6 +16,7 @@ import {
   sound,
 } from '../lib/sound.ts'
 import { fx } from '../player/store.ts'
+import { tr } from '../lib/i18n.ts'
 
 /** 프리셋 라디오: ←/→(↑/↓)로 옆 프리셋을 고른다 (lib/keys.ts는 radiogroup 안의 화살표를 그 요소에 맡긴다) */
 function presetKeys(e: KeyboardEvent & { currentTarget: HTMLElement }) {
@@ -33,15 +34,15 @@ export function SoundSettings(p: { row: string }) {
   const web = f.webAudio
   const normOk = web || f.elementVolume
   const check = 'size-5 shrink-0 accent-[var(--color-accent-strong)] disabled:opacity-40'
-  const unsupported = 'Safari·iPhone에선 못 써요'
+  const unsupported = () => tr('sound.noSafari')
 
   return (
     <>
       <label class={p.row}>
         <div>
-          <div class="font-medium">음량 평준화</div>
+          <div class="font-medium">{tr('sound.normalize')}</div>
           <div class="text-sm text-faint">
-            {normOk ? '곡마다 소리 크기를 맞춰요. 유난히 큰 곡을 줄여요' : 'iPhone·iPad에선 웹에서 음량을 바꿀 수 없어 못 써요'}
+            {normOk ? tr('sound.normalizeSub') : tr('sound.normalizeNo')}
           </div>
         </div>
         <input type="checkbox" class={check} disabled={!normOk} checked={normOk && sound.normalize} onChange={(e) => setNormalize(e.currentTarget.checked)} />
@@ -49,16 +50,16 @@ export function SoundSettings(p: { row: string }) {
 
       <label class={p.row}>
         <div>
-          <div class="font-medium">곡 사이 공백 없애기</div>
-          <div class="text-sm text-faint">{web ? '곡 끝·시작의 무음을 건너뛰고 바로 이어요' : unsupported}</div>
+          <div class="font-medium">{tr('sound.gapless')}</div>
+          <div class="text-sm text-faint">{web ? tr('sound.gaplessSub') : unsupported()}</div>
         </div>
         <input type="checkbox" class={check} disabled={!web} checked={web && sound.gapless} onChange={(e) => setGapless(e.currentTarget.checked)} />
       </label>
 
       <div class={`${p.row} flex-wrap`}>
         <div class="min-w-0">
-          <div class="font-medium">크로스페이드</div>
-          <div class="text-sm text-faint">{web ? '곡이 끝날 때 다음 곡과 겹쳐서 넘어가요' : unsupported}</div>
+          <div class="font-medium">{tr('sound.crossfade')}</div>
+          <div class="text-sm text-faint">{web ? tr('sound.crossfadeSub') : unsupported()}</div>
         </div>
         <div class="flex w-full items-center gap-3 sm:w-56">
           <input
@@ -69,18 +70,18 @@ export function SoundSettings(p: { row: string }) {
             step="1"
             disabled={!web}
             value={web ? sound.crossfade : 0}
-            aria-label="크로스페이드 길이"
+            aria-label={tr('sound.crossfadeLen')}
             onInput={(e) => setCrossfade(Number(e.currentTarget.value))}
           />
-          <span class="w-10 shrink-0 text-right text-sm tabular-nums text-dim">{web && sound.crossfade > 0 ? `${sound.crossfade}초` : '끔'}</span>
+          <span class="w-10 shrink-0 text-right text-sm tabular-nums text-dim">{web && sound.crossfade > 0 ? tr('sound.seconds', sound.crossfade) : tr('common.off')}</span>
         </div>
       </div>
 
       <div class="border-b border-line py-4">
-        <div class="font-medium">이퀄라이저</div>
-        <div class="text-sm text-faint">{web ? '이 기기에서만 적용돼요' : unsupported}</div>
+        <div class="font-medium">{tr('sound.eq')}</div>
+        <div class="text-sm text-faint">{web ? tr('sound.eqSub') : unsupported()}</div>
         <Show when={web}>
-          <div class="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="이퀄라이저 프리셋" onKeyDown={presetKeys}>
+          <div class="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label={tr('sound.eqPresets')} onKeyDown={presetKeys}>
             <For each={EQ_PRESETS}>
               {(pr) => (
                 <button
@@ -95,12 +96,12 @@ export function SoundSettings(p: { row: string }) {
                   }}
                   onClick={() => setEqPreset(pr.id)}
                 >
-                  {pr.name}
+                  {tr(pr.name)}
                 </button>
               )}
             </For>
             <Show when={sound.eq.preset === 'custom'}>
-              <span class="rounded-full bg-fg px-3 py-1.5 text-sm font-semibold text-bg">사용자 지정</span>
+              <span class="rounded-full bg-fg px-3 py-1.5 text-sm font-semibold text-bg">{tr('sound.eq.custom')}</span>
             </Show>
           </div>
           <div class="mt-4 grid grid-cols-5 gap-1">

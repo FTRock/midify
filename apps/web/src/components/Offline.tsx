@@ -19,6 +19,7 @@ import { syncing } from '../lib/offline/sync.ts'
 import { playTracks } from '../lib/queue.ts'
 import { toast } from '../lib/ui.ts'
 import { TrackList } from './TrackRow.tsx'
+import { byLang, tr } from '../lib/i18n.ts'
 
 export const fmtBytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}GB` : `${Math.max(0, Math.round(n / 1e6))}MB`)
 
@@ -33,7 +34,7 @@ export function mountOfflinePill() {
           class="pointer-events-none fixed top-[calc(var(--safe-top)+6px)] left-1/2 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/70 px-3 py-1 text-xs font-medium text-dim shadow-lg ring-1 ring-white/10 backdrop-blur"
           data-testid="offline-pill"
         >
-          <CloudOff class="size-3.5" /> 오프라인 · 저장한 곡만
+          <CloudOff class="size-3.5" /> {tr('offline.pill')}
         </div>
       </Show>
     ),
@@ -43,7 +44,7 @@ export function mountOfflinePill() {
   onNetChange((off) => {
     if (first && !off) return
     first = false
-    toast(off ? '오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요' : '다시 연결됐어요')
+    toast(off ? tr('offline.lost') : tr('offline.back'))
   })
 }
 
@@ -51,13 +52,13 @@ export function mountOfflinePill() {
 export function SaveToggle(p: { on: boolean; items: { itunesId: number }[]; onChange: (on: boolean) => void }) {
   const done = () => savedCount(p.items)
   const total = () => p.items.length
-  const label = () => (!p.on ? '오프라인 저장' : done() >= total() ? '저장됨' : `저장 중 ${done()}/${total()}`)
+  const label = () => (!p.on ? tr('track.saveOffline') : done() >= total() ? tr('offline.saved') : tr('offline.saving', done(), total()))
   return (
     <button
       class={`flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm font-medium transition-colors ${p.on ? 'bg-accent/15 text-accent' : 'text-dim hover:bg-white/10 hover:text-fg'}`}
       onClick={() => p.onChange(!p.on)}
       aria-pressed={p.on}
-      title={p.on ? '이 기기 저장 끄기' : '인터넷 없이 들을 수 있게 이 기기에 저장'}
+      title={p.on ? tr('offline.turnOff') : tr('offline.turnOn')}
       data-testid="save-toggle"
     >
       <Show when={p.on && done() < total() && syncing()} fallback={p.on && done() >= total() ? <CircleCheck class="size-[18px]" /> : <CircleArrowDown class="size-[18px]" />}>
@@ -80,17 +81,17 @@ export function SavedSection(p: { class?: string }) {
       <section class={p.class} data-testid="saved-section">
         <div class="flex items-end justify-between gap-3 px-2">
           <div>
-            <h2 class="text-lg font-bold tracking-tight">이 기기에 저장한 곡</h2>
+            <h2 class="text-lg font-bold tracking-tight">{tr('offline.title')}</h2>
             <p class="text-[13px] text-dim">
-              {list().length}곡 · {fmtTotal(total())} · {fmtBytes(savedBytes())}
-              <Show when={syncing()}> · 받는 중</Show>
+              {tr('count.songs', list().length)} · {fmtTotal(total())} · {fmtBytes(savedBytes())}
+              <Show when={syncing()}> · {tr('status.downloading')}</Show>
             </p>
           </div>
           <div class="flex shrink-0 items-center gap-1">
-            <button class="grid size-10 place-items-center rounded-full bg-white/[0.08] hover:bg-white/[0.14]" onClick={() => void playTracks(keys())} aria-label="저장한 곡 재생">
+            <button class="grid size-10 place-items-center rounded-full bg-white/[0.08] hover:bg-white/[0.14]" onClick={() => void playTracks(keys())} aria-label={tr('offline.playSaved')}>
               <Play class="size-4 translate-x-px" fill="currentColor" />
             </button>
-            <button class="grid size-10 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => void playTracks(keys(), undefined, { shuffle: true })} aria-label="저장한 곡 셔플 재생">
+            <button class="grid size-10 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => void playTracks(keys(), undefined, { shuffle: true })} aria-label={tr('offline.shuffleSaved')}>
               <Shuffle class="size-4" />
             </button>
           </div>
@@ -98,13 +99,15 @@ export function SavedSection(p: { class?: string }) {
         <TrackList tracks={shown() as TrackLite[]} onPlay={(i) => void playTracks(keys(), i)} class="mt-2 flex flex-col" />
         <Show when={list().length > 10}>
           <button class="mt-1 px-4 py-2 text-sm text-dim hover:text-fg" onClick={() => setAll(!all())}>
-            {all() ? '접기' : `모두 보기 (${list().length}곡)`}
+            {all() ? tr('common.showLess') : tr('count.seeAllSongs', list().length)}
           </button>
         </Show>
       </section>
     </Show>
   )
 }
+
+const SaveIcon = () => <CircleArrowDown class="inline size-3.5 align-[-2px]" />
 
 /** 설정: 오프라인 저장 공간 */
 export function OfflineSettings() {
@@ -114,30 +117,46 @@ export function OfflineSettings() {
     <div class="flex flex-col gap-3" data-testid="offline-settings">
       <div class="flex items-center justify-between gap-4">
         <div>
-          <div class="font-medium">이 기기에 저장한 곡</div>
+          <div class="font-medium">{tr('offline.title')}</div>
           <div class="text-sm text-dim">
-            {savedTracks().length}곡 · {fmtBytes(savedBytes())}
-            <Show when={syncing()}> · 받는 중</Show>
-            <Show when={failed()}> · 받지 못한 곡 {failed()}</Show>
+            {tr('count.songs', savedTracks().length)} · {fmtBytes(savedBytes())}
+            <Show when={syncing()}> · {tr('status.downloading')}</Show>
+            <Show when={failed()}> · {tr('offline.failed', failed())}</Show>
           </div>
           <Show when={estimate()}>
             {(e) => (
               <div class="mt-0.5 text-xs text-faint">
-                이 앱이 쓰는 공간 {fmtBytes(e().usage ?? 0)} / 쓸 수 있는 공간 {fmtBytes(e().quota ?? 0)}
+                {tr('offline.space', fmtBytes(e().usage ?? 0), fmtBytes(e().quota ?? 0))}
               </div>
             )}
           </Show>
         </div>
         <Show when={savedTracks().length || offlineData.likes || offlineData.playlists.length || offlineData.singles.length}>
           <button class="shrink-0 rounded-full bg-white/[0.07] px-3 py-1.5 text-sm text-danger hover:bg-white/[0.12]" onClick={() => void confirmClearAll()}>
-            모두 지우기
+            {tr('common.clearAll')}
           </button>
         </Show>
       </div>
       <p class="text-xs leading-relaxed text-faint">
-        좋아요한 곡·플레이리스트 머리의 <CircleArrowDown class="inline size-3.5 align-[-2px]" /> 버튼이나 곡 메뉴의 '오프라인 저장'으로 저장해요. 인터넷이 끊기면
-        저장한 곡만으로 이어서 듣고, 들은 기록은 다시 연결될 때 올라가요.
-        <Show when={pendingPlays()}> 아직 못 보낸 기록 {pendingPlays()}개.</Show>
+        {byLang({
+          ko: () => (
+            <>
+              좋아요한 곡·플레이리스트 머리의 <SaveIcon /> 버튼이나 곡 메뉴의 '오프라인 저장'으로 저장해요. 인터넷이 끊기면 저장한 곡만으로 이어서 듣고, 들은 기록은 다시 연결될 때 올라가요.
+            </>
+          ),
+          en: () => (
+            <>
+              Save songs with the <SaveIcon /> button at the top of Liked songs or a playlist, or with “Save offline” in a song's menu. When the internet drops, your saved songs keep playing, and your plays are
+              uploaded when you reconnect.
+            </>
+          ),
+          ja: () => (
+            <>
+              お気に入りの曲やプレイリストの上部にある <SaveIcon /> ボタン、または曲メニューの「オフライン保存」で保存します。インターネットが切れても保存した曲で再生が続き、再生履歴は再接続したときに送信されます。
+            </>
+          ),
+        })}
+        <Show when={pendingPlays()}> {tr('offline.pendingPlays', pendingPlays())}</Show>
       </p>
     </div>
   )

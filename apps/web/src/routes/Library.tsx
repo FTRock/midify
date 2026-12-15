@@ -25,14 +25,15 @@ import { SavedSection, SaveToggle } from '../components/Offline.tsx'
 import { offline } from '../lib/net.ts'
 import { setSaveLikes, setSavePlaylist } from '../lib/offline/actions.ts'
 import { likesPinned, lite, listSnap, playlistPinned } from '../lib/offline/store.ts'
+import { tr } from '../lib/i18n.ts'
 
 /** 플레이리스트 메뉴 (보관함·홈 타일을 길게 누르거나 우클릭) */
 export function playlistMenu(pl: { id: number; name: string; count?: number }): MenuItem[] {
   return [
-    { label: '재생', icon: Play, run: () => void playPlaylist(pl.id) },
-    { label: '셔플 재생', icon: Shuffle, run: () => void playPlaylist(pl.id, { shuffle: true }) },
-    { label: '이름 바꾸기', icon: Pencil, run: () => void renamePlaylist(pl) },
-    { label: '삭제', icon: Trash, danger: true, run: () => void deletePlaylist(pl) },
+    { label: tr('play.play'), icon: Play, run: () => void playPlaylist(pl.id) },
+    { label: tr('play.shufflePlay'), icon: Shuffle, run: () => void playPlaylist(pl.id, { shuffle: true }) },
+    { label: tr('common.rename'), icon: Pencil, run: () => void renamePlaylist(pl) },
+    { label: tr('common.delete'), icon: Trash, danger: true, run: () => void deletePlaylist(pl) },
   ]
 }
 
@@ -54,18 +55,18 @@ export function LibraryPage() {
             class="flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-4 py-2 text-sm font-medium hover:bg-white/[0.12]"
             onClick={() => void createPlaylist()}
           >
-            <Plus class="size-4" /> 새 플레이리스트
+            <Plus class="size-4" /> {tr('playlist.new')}
           </button>
         }
       >
-        보관함
+        {tr('nav.library')}
       </PageTitle>
       <div class="grid grid-cols-2 gap-x-4 gap-y-6 px-4 sm:grid-cols-3 md:px-8 lg:grid-cols-4 xl:grid-cols-5">
         <RouteLink href={likedHref} class="group">
           <div class="grid aspect-square place-items-center rounded-xl bg-gradient-to-br from-violet-500 via-indigo-500 to-sky-400 shadow-lg shadow-black/30">
             <Heart class="size-12 text-white drop-shadow" fill="currentColor" />
           </div>
-          <div class="mt-2 text-sm font-semibold">좋아요한 곡</div>
+          <div class="mt-2 text-sm font-semibold">{tr('nav.liked')}</div>
         </RouteLink>
         <For each={playlists()}>
           {(pl) => (
@@ -76,20 +77,20 @@ export function LibraryPage() {
                 <button
                   class="pointer-events-none absolute right-2 bottom-2 grid size-11 translate-y-1 place-items-center rounded-full bg-fg text-bg opacity-0 shadow-xl transition-all group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:translate-y-0 focus-visible:opacity-100"
                   onClick={(e) => (e.preventDefault(), e.stopPropagation(), void playPlaylist(pl.id))}
-                  aria-label={`${pl.name} 재생`}
+                  aria-label={tr('play.itemAria', pl.name)}
                 >
                   <Play class="size-4 translate-x-px" fill="currentColor" />
                 </button>
               </div>
               <div class="mt-2 truncate text-sm font-semibold">{pl.name}</div>
-              <div class="text-[13px] text-dim">{pl.count}곡</div>
+              <div class="text-[13px] text-dim">{tr('count.songs', pl.count)}</div>
             </RouteLink>
           )}
         </For>
       </div>
       {/* 오프라인이면 기다려도 오지 않는다: 이 기기에 저장한 플레이리스트만 위에 보인다 */}
       <Show when={playlistsQuery.isPending && !offline()}>
-        <p class="px-8 pt-6 text-sm text-faint">불러오는 중…</p>
+        <p class="px-8 pt-6 text-sm text-faint">{tr('common.loading')}</p>
       </Show>
       {/* 이 기기에 저장한 곡 (오프라인이면 여기서 바로 듣는다) */}
       <SavedSection class="mt-10 px-2 md:px-6" />
@@ -123,7 +124,7 @@ export function CollectionHeader(p: { cover: JSX.Element; kind: string; title: s
             class="grid size-14 place-items-center rounded-full bg-accent-strong text-white shadow-lg shadow-violet-500/30 transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
             onClick={() => p.onPlay()}
             disabled={p.disabled}
-            aria-label="재생"
+            aria-label={tr('play.play')}
           >
             <Play class="size-6 translate-x-px" fill="currentColor" />
           </button>
@@ -131,7 +132,7 @@ export function CollectionHeader(p: { cover: JSX.Element; kind: string; title: s
             class="grid size-11 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg disabled:opacity-40"
             onClick={() => p.onShuffle()}
             disabled={p.disabled}
-            aria-label="셔플 재생"
+            aria-label={tr('play.shufflePlay')}
           >
             <Shuffle class="size-5" />
           </button>
@@ -162,16 +163,16 @@ export function PlaylistPage(p: { id: number }) {
             <div class="px-4 pt-10 md:px-8">
               <Show when={offline()} fallback={<TrackListSkeleton />}>
                 <UpButton />
-                <p class="pt-4 text-dim">오프라인이에요. 이 플레이리스트는 이 기기에 저장하지 않았어요.</p>
+                <p class="pt-4 text-dim">{tr('playlist.offlineNotSaved')}</p>
               </Show>
             </div>
           }
         >
           <CollectionHeader
             cover={<Mosaic urls={pl()!.artwork} class="aspect-square w-full" rounded="rounded-xl" />}
-            kind="플레이리스트"
+            kind={tr('nav.playlist')}
             title={pl()!.name}
-            sub={`${pl()!.count}곡${pl()!.count ? ` · ${fmtTotal(total())}` : ''}`}
+            sub={`${tr('count.songs', pl()!.count)}${pl()!.count ? ` · ${fmtTotal(total())}` : ''}`}
             disabled={!pl()!.count}
             onPlay={() => void playPlaylist(id())}
             onShuffle={() => void playPlaylist(id(), { shuffle: true })}
@@ -182,7 +183,7 @@ export function PlaylistPage(p: { id: number }) {
                   items={pl()!.tracks}
                   onChange={(on) => setSavePlaylist(pl()!, on, pl()!.tracks.map((t) => lite({ ...t, trackId: t.trackId ?? null })))}
                 />
-                <button class="grid size-11 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => void renamePlaylist(pl()!)} aria-label="이름 바꾸기">
+                <button class="grid size-11 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => void renamePlaylist(pl()!)} aria-label={tr('common.rename')}>
                   <Pencil class="size-[18px]" />
                 </button>
                 <button
@@ -190,7 +191,7 @@ export function PlaylistPage(p: { id: number }) {
                   onClick={async () => {
                     if (await deletePlaylist(pl()!)) goUp()
                   }}
-                  aria-label="삭제"
+                  aria-label={tr('common.delete')}
                 >
                   <Trash class="size-[18px]" />
                 </button>
@@ -198,13 +199,13 @@ export function PlaylistPage(p: { id: number }) {
             }
           />
           <div class="px-2 md:px-6">
-            <Show when={pl()!.tracks.length} fallback={<p class="px-4 pt-6 text-dim">아직 곡이 없어요. 곡을 길게 누르거나 ⋯ 메뉴에서 '플레이리스트에 추가'를 눌러보세요.</p>}>
+            <Show when={pl()!.tracks.length} fallback={<p class="px-4 pt-6 text-dim">{tr('playlist.empty')}</p>}>
               <TrackList
                 tracks={pl()!.tracks}
                 ranked
                 flip
                 onPlay={(i) => void playPlaylist(id(), { startAt: i })}
-                menu={(t, i) => [{ label: '이 플레이리스트에서 빼기', icon: X, danger: true, run: () => void removeFromPlaylist(id(), i, t) }]}
+                menu={(t, i) => [{ label: tr('playlist.removeFrom'), icon: X, danger: true, run: () => void removeFromPlaylist(id(), i, t) }]}
                 onReorder={(from, to) => moveInPlaylist(id(), from, to)}
               />
             </Show>
@@ -228,17 +229,17 @@ export function LikedPage() {
             <Heart class="size-16 text-white drop-shadow" fill="currentColor" />
           </div>
         }
-        kind="모음"
-        title="좋아요한 곡"
-        sub={`${tracks().length}곡`}
+        kind={tr('liked.kind')}
+        title={tr('nav.liked')}
+        sub={tr('count.songs', tracks().length)}
         disabled={!tracks().length}
         onPlay={() => void playTracks(tracks().map((t) => t.itunesId))}
         onShuffle={() => void playTracks(tracks().map((t) => t.itunesId), undefined, { shuffle: true })}
         extra={<SaveToggle on={likesPinned()} items={tracks()} onChange={setSaveLikes} />}
       />
       <div class="px-2 md:px-6">
-        <Show when={!q.isPending || saved()} fallback={offline() ? <p class="px-4 pt-6 text-dim">오프라인이에요. 좋아요한 곡을 이 기기에 저장하지 않았어요.</p> : <TrackListSkeleton />}>
-          <Show when={tracks().length} fallback={<p class="px-4 pt-6 text-dim">하트를 누른 곡이 여기 모여요.</p>}>
+        <Show when={!q.isPending || saved()} fallback={offline() ? <p class="px-4 pt-6 text-dim">{tr('liked.offlineNotSaved')}</p> : <TrackListSkeleton />}>
+          <Show when={tracks().length} fallback={<p class="px-4 pt-6 text-dim">{tr('liked.empty')}</p>}>
             <TrackList tracks={tracks()} ranked flip onPlay={(i) => void playTracks(tracks().map((t) => t.itunesId), i)} />
           </Show>
         </Show>

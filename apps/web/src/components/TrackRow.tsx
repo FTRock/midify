@@ -28,6 +28,7 @@ import { Artwork } from './Artwork.tsx'
 import { type MenuItem, openMenu } from './Menu.tsx'
 import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
+import { tr } from '../lib/i18n.ts'
 
 export type Track = Pick<TrackSummary, 'itunesId' | 'title' | 'artist' | 'album' | 'durationMs' | 'artworkUrl'> & {
   trackId?: number | null
@@ -39,26 +40,26 @@ export type Track = Pick<TrackSummary, 'itunesId' | 'title' | 'artist' | 'album'
 /** 곡 공통 메뉴: 다음에 재생 · 큐 끝에 · 플레이리스트에 · 좋아요 · 아티스트 · 앨범 (+ 화면별 추가 항목). YouTube 곡은 아티스트·앨범 화면이 없다 */
 export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
   return [
-    { label: '다음에 재생', icon: ListStart, run: () => void enqueue([t.itunesId], 'next') },
-    { label: '큐 맨 뒤에 추가', icon: ListPlus, run: () => void enqueue([t.itunesId], 'append') },
+    { label: tr('queue.playNext'), icon: ListStart, run: () => void enqueue([t.itunesId], 'next') },
+    { label: tr('queue.append'), icon: ListPlus, run: () => void enqueue([t.itunesId], 'append') },
     {
-      label: '플레이리스트에 추가',
+      label: tr('track.addToPlaylist'),
       icon: ListMusic,
       items: () => [
-        { label: '새 플레이리스트', icon: Plus, run: () => void createPlaylist({ itunesIds: [t.itunesId] }) },
-        ...playlists().map((pl) => ({ label: pl.name, hint: `${pl.count}곡`, run: () => void addToPlaylist(pl, [t.itunesId]) })),
+        { label: tr('playlist.new'), icon: Plus, run: () => void createPlaylist({ itunesIds: [t.itunesId] }) },
+        ...playlists().map((pl) => ({ label: pl.name, hint: tr('count.songs', pl.count), run: () => void addToPlaylist(pl, [t.itunesId]) })),
       ],
     },
-    { label: isLiked(t.itunesId) ? '좋아요 취소' : '좋아요', icon: Heart, run: () => void toggleLike(t.itunesId, { tell: true }) },
+    { label: isLiked(t.itunesId) ? tr('track.unlike') : tr('track.like'), icon: Heart, run: () => void toggleLike(t.itunesId, { tell: true }) },
     // 오프라인 저장: 한 곡씩. 좋아요·플레이리스트 저장으로 이미 받아 둔 곡은 그쪽에서 끈다
     ...(singlePinned(t.itunesId) || !isSaved(t.itunesId)
-      ? [{ label: singlePinned(t.itunesId) ? '오프라인 저장 해제' : '오프라인 저장', icon: CircleArrowDown, run: () => toggleSaveTrack({ ...t, trackId: t.trackId ?? null }) }]
+      ? [{ label: singlePinned(t.itunesId) ? tr('track.unsaveOffline') : tr('track.saveOffline'), icon: CircleArrowDown, run: () => toggleSaveTrack({ ...t, trackId: t.trackId ?? null }) }]
       : []),
     ...(fromYoutube(t)
       ? []
       : [
-          { label: '아티스트로 가기', icon: UserRound, run: () => void openArtist(t.itunesId) },
-          { label: '앨범 보기', icon: Disc3, run: () => void openAlbum(t.itunesId) },
+          { label: tr('track.goArtist'), icon: UserRound, run: () => void openArtist(t.itunesId) },
+          { label: tr('track.goAlbum'), icon: Disc3, run: () => void openAlbum(t.itunesId) },
         ]),
     ...extra,
   ]
@@ -73,7 +74,7 @@ export function LikeButton(p: { itunesId: number; class?: string; size?: string 
         if (!isLiked(p.itunesId)) bump(e.currentTarget.firstElementChild)
         void toggleLike(p.itunesId)
       }}
-      aria-label={isLiked(p.itunesId) ? '좋아요 취소' : '좋아요'}
+      aria-label={isLiked(p.itunesId) ? tr('track.unlike') : tr('track.like')}
       aria-pressed={isLiked(p.itunesId)}
     >
       <Heart class={p.size ?? 'size-[18px]'} fill={isLiked(p.itunesId) ? 'currentColor' : 'none'} />
@@ -100,8 +101,8 @@ export function QueueAddButton(p: { itunesId: number; title: string; class?: str
           h = setTimeout(() => setDone(false), 1400)
         })
       }}
-      aria-label={`${p.title} 큐 맨 뒤에 추가`}
-      title="큐 맨 뒤에 추가"
+      aria-label={tr('queue.appendItem', p.title)}
+      title={tr('queue.append')}
     >
       <Show when={done()} fallback={<ListPlus class="size-[18px]" />}>
         <Check class="size-[18px]" />
@@ -152,7 +153,7 @@ export function TrackRow(p: {
     <div class="@container break-inside-avoid" data-reorder={p.onReorder ? '' : undefined} data-flip-key={p.track.itunesId}>
     <div
       class={`group flex cursor-pointer select-none items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.05] active:bg-white/[0.08] has-[.row-main:focus-visible]:bg-white/[0.06] has-[.row-main:focus-visible]:outline-2 has-[.row-main:focus-visible]:outline-accent ${p.dim || off() ? 'opacity-50' : ''}`}
-      onClick={() => (off() ? toast('오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요') : p.onPlay())}
+      onClick={() => (off() ? toast(tr('offline.lost')) : p.onPlay())}
       aria-disabled={off() || undefined}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -188,7 +189,7 @@ export function TrackRow(p: {
         <button
           type="button"
           class={`row-main block w-full truncate text-left text-[15px] leading-tight outline-none ${active() ? 'font-medium text-accent' : ''}`}
-          aria-label={`${p.track.title}, ${p.track.artist}${active() ? ' (지금 재생 중)' : ''} 재생`}
+          aria-label={tr('track.rowAria', p.track.title, p.track.artist, active())}
           aria-current={active() ? 'true' : undefined}
         >
           {p.track.title}
@@ -201,7 +202,7 @@ export function TrackRow(p: {
             <YoutubeBadge />
           </Show>
           <Show when={isSaved(p.track.itunesId)}>
-            <CircleArrowDown class="size-3.5 shrink-0 text-accent" aria-label="오프라인 저장됨" />
+            <CircleArrowDown class="size-3.5 shrink-0 text-accent" aria-label={tr('track.savedOffline')} />
           </Show>
           <span class="truncate">{p.track.artist}</span>
           <Show when={p.meta}>
@@ -225,7 +226,7 @@ export function TrackRow(p: {
             e.stopPropagation()
             menu(e.currentTarget)
           }}
-          aria-label={`${p.track.title} 메뉴`}
+          aria-label={tr('track.menuAria', p.track.title)}
           aria-haspopup="menu"
         >
           <Ellipsis class="size-[18px]" />
@@ -235,8 +236,8 @@ export function TrackRow(p: {
             type="button"
             class="tap-y grid size-8 shrink-0 cursor-grab place-items-center rounded-full text-faint hover:text-fg active:cursor-grabbing"
             ref={(el) => reorderHandle(el, { onMove: (from, to) => p.onReorder?.(from, to), label: () => p.track.title })}
-            aria-label={`${p.track.title} 순서 바꾸기`}
-            title="끌거나 ↑ ↓ 키로 순서 바꾸기"
+            aria-label={tr('track.reorderAria', p.track.title)}
+            title={tr('track.reorderHint')}
           >
             <GripVertical class="size-[18px]" />
           </button>

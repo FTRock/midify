@@ -14,6 +14,7 @@ import { DUR, play } from '../lib/motion.ts'
 import { closeNow, grabSheet, nowMounted, setNowLayer } from '../lib/nowSheet.ts'
 import { nextItem } from '../lib/queue.ts'
 import { engine, player } from '../player/store.ts'
+import { tr } from '../lib/i18n.ts'
 
 /**
  * 크게 보기 시트. 경로(/now)가 아니라 여기서 #main 밖에 그린다: 미니 플레이어에서 손가락을 따라 자라 오르고, 끌어 내리면
@@ -83,15 +84,15 @@ function NowPage() {
       <div class="absolute inset-0 bg-gradient-to-b from-black/30 via-black/50 to-black/85" />
 
       <div class="relative flex items-center justify-between px-4 py-3 md:px-8">
-        <button class="grid size-10 place-items-center rounded-full text-fg/80 hover:bg-white/10" onClick={close} aria-label="닫기">
+        <button class="grid size-10 place-items-center rounded-full text-fg/80 hover:bg-white/10" onClick={close} aria-label={tr('common.close')}>
           <ChevronDown class="size-6" />
         </button>
-        <div class="text-center text-xs font-semibold tracking-wide text-fg/70">지금 재생 중</div>
+        <div class="text-center text-xs font-semibold tracking-wide text-fg/70">{tr('nav.now')}</div>
         <button
           class="grid size-10 place-items-center rounded-full text-fg/80 hover:bg-white/10 disabled:opacity-30"
           disabled={!player.item}
           onClick={(e) => player.item && openMenu(e.currentTarget, trackMenu(player.item), player.item.title)}
-          aria-label="더 보기"
+          aria-label={tr('common.more')}
         >
           <Ellipsis class="size-5" />
         </button>
@@ -99,7 +100,7 @@ function NowPage() {
 
       <Show
         when={player.item}
-        fallback={<div class="relative grid flex-1 place-items-center text-dim">재생 중인 곡이 없어요</div>}
+        fallback={<div class="relative grid flex-1 place-items-center text-dim">{tr('play.nothing')}</div>}
       >
         {(item) => (
           <div class="relative mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-6 px-6 pb-[max(env(safe-area-inset-bottom),24px)] md:flex-row md:items-center md:gap-14 md:px-12">
@@ -139,8 +140,8 @@ function NowPage() {
               <Scrubber big class="flex-wrap" />
               <Transport big />
               <div class="flex justify-center gap-2 md:hidden">
-                {tabBtn('lyrics', '가사')}
-                {tabBtn('queue', '재생 목록')}
+                {tabBtn('lyrics', tr('nav.lyrics'))}
+                {tabBtn('queue', tr('nav.queue'))}
               </div>
               <Show when={player.error}>
                 <p class="text-center text-sm text-danger" role="alert">

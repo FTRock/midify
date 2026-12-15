@@ -22,6 +22,7 @@ import {
   update,
   wanted,
 } from './store.ts'
+import { tr } from '../i18n.ts'
 
 /** 서버에 한 번에 받아 달라고 하는 곡 수 */
 const BATCH = 6
@@ -76,7 +77,7 @@ async function run() {
     // 네트워크가 끊김 등: 다시 붙으면 net이 kick 한다
     if (!(e instanceof TypeError)) console.warn('[offline] sync', e)
     // 끊긴 게 아니면 기다리던 곡은 못 받았다고 알린다 (저장 예약은 남아 나중에 다시 받는다)
-    if (!offline()) for (const k of [...telling.keys()]) tell(k, (title) => toastError(e, `'${title}' 저장하지 못했어요`))
+    if (!offline()) for (const k of [...telling.keys()]) tell(k, (title) => toastError(e, tr('offline.saveFailed', title)))
   } finally {
     running = false
     setBusy(false)
@@ -95,7 +96,7 @@ async function refreshLists(force: boolean) {
   const d = offlineData
   if (d.likes) {
     const items = (await unwrap(api.likes.get())).map(toLite)
-    update((x) => void (x.lists.likes = { name: '좋아요한 곡', items, at: Date.now() }))
+    update((x) => void (x.lists.likes = { name: 'likes', items, at: Date.now() }))
   }
   for (const id of [...d.playlists]) {
     try {
@@ -171,8 +172,8 @@ async function step(forceLists: boolean) {
     let pendingHere = 0
     for (const s of states) {
       if (s.status === 'failed') {
-        update((x) => void (x.failed[s.itunesId] = { message: s.error ?? '받지 못했어요', at: Date.now() }))
-        tell(s.itunesId, (title) => toastError('곡을 가져오지 못했어요', `'${title}' 저장하지 못했어요`))
+        update((x) => void (x.failed[s.itunesId] = { message: s.error ?? 'failed', at: Date.now() }))
+        tell(s.itunesId, (title) => toastError(tr('offline.fetchFailed'), tr('offline.saveFailed', title)))
         continue
       }
       if (s.status !== 'ready') {
@@ -181,9 +182,9 @@ async function step(forceLists: boolean) {
       }
       const got = await download(s)
       if (got === 'pending') pendingHere++
-      if (got === 'ok') tell(s.itunesId, (title) => toast(`이 기기에 저장했어요: ${title}`))
+      if (got === 'ok') tell(s.itunesId, (title) => toast(tr('offline.savedTrack', title)))
       if (got === 'quota') {
-        for (const k of [...telling.keys()]) tell(k, (title) => toastError('기기 저장 공간이 부족해요', `'${title}' 저장하지 못했어요`))
+        for (const k of [...telling.keys()]) tell(k, (title) => toastError(tr('offline.noSpace'), tr('offline.saveFailed', title)))
         return
       }
     }
@@ -209,7 +210,7 @@ async function download(s: TrackSummary & { trackId: number; rev: number; loudne
     await putAudio(s.trackId, blob)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'QuotaExceededError') {
-      if (!quotaWarned && !telling.size) toast('기기 저장 공간이 부족해서 더 저장하지 못했어요', { tone: 'error' })
+      if (!quotaWarned && !telling.size) toast(tr('offline.full'), { tone: 'error' })
       quotaWarned ||= !telling.size
       return 'quota'
     }

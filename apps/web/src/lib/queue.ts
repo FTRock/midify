@@ -21,6 +21,7 @@ import { audioUrl, keepAudioUrls, offlineData, peekAudioUrl, savedByTrackId, typ
 import { kick } from './offline/sync.ts'
 import { observeGlobal, queryClient } from './query.ts'
 import { toast, toastError, undoable } from './ui.ts'
+import { tr } from './i18n.ts'
 
 // 저장소는 마지막 사용자 것부터 바로 (오프라인으로 켜도 저장한 곡이 보이게), 서버가 내 정보를 주면 그 사람 것으로
 useOfflineUser(null)
@@ -275,7 +276,7 @@ function playOffline(itunesIds: number[], startAt?: number, shuffle?: boolean) {
     const t = offlineData.tracks[k]
     return t ? [{ t, pos }] : []
   })
-  if (!list.length) return void toast('오프라인이에요. 이 목록엔 저장한 곡이 없어요', { tone: 'error' })
+  if (!list.length) return void toast(tr('queue.offlineNoSaved'), { tone: 'error' })
   let start = startAt === undefined ? 0 : list.findIndex((x) => x.pos >= startAt)
   if (start < 0) start = 0
   let tracks = list.map((x) => x.t)
@@ -347,7 +348,7 @@ export async function playTracks(itunesIds: number[], startAt?: number, opts: { 
     )
     if (seq === startSeq) apply(state, { play: true, startIndex: state.cursorIndex })
   } catch (e) {
-    if (seq === startSeq) toastError(e, '재생 못 함')
+    if (seq === startSeq) toastError(e, tr('play.failed'))
   } finally {
     endStart(seq)
   }
@@ -360,7 +361,7 @@ export async function playPlaylist(id: number, opts: { startAt?: number; shuffle
     const state = await unwrap(api.playlists({ id }).play.post(opts))
     if (seq === startSeq) apply(state, { play: true, startIndex: state.cursorIndex })
   } catch (e) {
-    if (seq === startSeq) toastError(e, '재생 못 함')
+    if (seq === startSeq) toastError(e, tr('play.failed'))
   } finally {
     endStart(seq)
   }
@@ -371,18 +372,18 @@ export async function enqueue(itunesIds: number[], mode: 'next' | 'append'): Pro
   if (engine().isLocal && offline()) {
     const add = itunesIds.flatMap((k) => (offlineData.tracks[k] ? [asItem(offlineData.tracks[k]!, 0)] : []))
     if (!add.length) {
-      toast('오프라인이에요. 저장한 곡만 큐에 넣을 수 있어요', { tone: 'error' })
+      toast(tr('queue.offlineOnlySaved'), { tone: 'error' })
       return false
     }
     editLocal((items, index) => {
       items.splice(mode === 'next' ? index + 1 : items.length, 0, ...add)
       return { items, index }
     })
-    toast(mode === 'next' ? `다음에 재생: ${add.length}곡` : `큐에 추가: ${add.length}곡`)
+    toast(tr(mode === 'next' ? 'queue.addedNext' : 'queue.added', add.length))
     return true
   }
   if (offline()) {
-    toast('오프라인이라 큐를 고칠 수 없어요', { tone: 'error' })
+    toast(tr('queue.offlineNoEdit'), { tone: 'error' })
     return false
   }
   if (engine().isLocal && !(await handoff())) return false
@@ -390,11 +391,10 @@ export async function enqueue(itunesIds: number[], mode: 'next' | 'append'): Pro
     const after = mode === 'next' ? indexInLatest(engine().current) : undefined
     const state = await unwrap(api.queue.items.post({ itunesIds, mode, ...(after !== undefined && after >= 0 ? { after } : {}) }))
     apply(state)
-    const n = itunesIds.length
-    toast(mode === 'next' ? `다음에 재생: ${n > 1 ? `${n}곡` : '1곡'}` : `큐에 추가: ${n > 1 ? `${n}곡` : '1곡'}`)
+    toast(tr(mode === 'next' ? 'queue.addedNext' : 'queue.added', Math.max(1, itunesIds.length)))
     return true
   } catch (e) {
-    toastError(e, '큐에 넣지 못했어요')
+    toastError(e, tr('queue.addFailed'))
     return false
   }
 }
@@ -407,7 +407,7 @@ async function insertAt(index: number, itunesIds: number[]) {
 
 /** 큐를 고치지 못했다고 알리고 최신 큐로 맞춘다. 그사이 큐가 바뀐 거면(409: 자동 재생·다른 기기) 그렇게 알린다 */
 async function queueFailed(e: unknown, what: string) {
-  toastError(e instanceof ApiError && e.status === 409 ? '그사이 큐가 바뀌어서 다시 불러왔어요' : e, what)
+  toastError(e instanceof ApiError && e.status === 409 ? tr('queue.changed') : e, what)
   await queryClient.refetchQueries({ queryKey: QK, exact: true })
 }
 
@@ -432,9 +432,9 @@ export async function removeAt(index: number) {
   const gone = { itunesId: it.itunesId, title: it.title } // 빼고 나면 그 자리엔 다음 곡이 온다
   try {
     apply(await unwrap(api.queue.items({ index }).delete(undefined, { query: { version: q.version } })))
-    undoable(`큐에서 뺌: ${gone.title}`, () => insertAt(index, [gone.itunesId]))
+    undoable(tr('queue.removed', gone.title), () => insertAt(index, [gone.itunesId]))
   } catch (e) {
-    await queueFailed(e, '큐에서 빼지 못했어요')
+    await queueFailed(e, tr('queue.removeFailed'))
   }
 }
 
@@ -455,23 +455,23 @@ export async function moveInQueue(from: number, to: number) {
   try {
     apply(await unwrap(api.queue.move.post({ version: q.version, from, to })))
   } catch (e) {
-    await queueFailed(e, '순서를 바꾸지 못했어요')
+    await queueFailed(e, tr('common.moveFailed'))
   }
 }
 
 /** 셔플 켜기/끄기: 지금 곡은 끊지 않고 나머지 순서만 (끄면 원래 순서로) */
 export async function setShuffle(on: boolean) {
   if (engine().isLocal && offline()) {
-    if (!on) return void toast('오프라인에선 원래 순서로 되돌릴 수 없어요')
+    if (!on) return void toast(tr('queue.offlineNoUnshuffle'))
     editLocal((items, cur) => ({ items: [...items.slice(0, cur + 1), ...shuffledList(items.slice(cur + 1))], index: cur }))
-    return void toast('다음 곡들을 섞었어요')
+    return void toast(tr('queue.shuffled'))
   }
   if (engine().isLocal && !(await handoff())) return
   try {
     apply(await unwrap(api.queue.shuffle.post({ on })))
-    toast(on ? '셔플 켬' : '셔플 끔: 원래 순서로')
+    toast(on ? tr('queue.shuffleOn') : tr('queue.shuffleOff'))
   } catch (e) {
-    toastError(e, on ? '셔플을 켜지 못했어요' : '셔플을 끄지 못했어요')
+    toastError(e, tr(on ? 'queue.shuffleOnFailed' : 'queue.shuffleOffFailed'))
   }
 }
 
@@ -489,14 +489,14 @@ export async function clearUpcoming() {
   try {
     apply(await unwrap(api.queue.clear.post()))
     if (before.length || after.length) {
-      undoable(`큐를 비움: ${before.length + after.length}곡`, async () => {
+      undoable(tr('queue.cleared', before.length + after.length), async () => {
         // 남은 건 지금 곡 하나: 뒤에 다음 곡들, 앞에 들은 곡들을 제자리로
         await insertAt(1, after)
         await insertAt(0, before)
       })
     }
   } catch (e) {
-    toastError(e, '큐를 비우지 못했어요')
+    toastError(e, tr('queue.clearFailed'))
   }
 }
 
@@ -511,9 +511,9 @@ export const unavailable = (t: { itunesId: number }) => offline() && !offlineDat
 export async function retryTrack(trackId: number) {
   try {
     await unwrap(api.tracks({ trackId }).retry.post())
-    toast('다시 가져오는 중')
+    toast(tr('queue.refetching'))
   } catch (e) {
-    toastError(e, '다시 가져오지 못했어요')
+    toastError(e, tr('queue.refetchFailed'))
   }
   await queryClient.refetchQueries({ queryKey: QK, exact: true })
 }

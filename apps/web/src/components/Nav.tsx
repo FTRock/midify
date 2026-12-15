@@ -13,12 +13,13 @@ import { likedHref, playlistHref } from '../lib/nav.ts'
 import { RouteLink } from './RouteLink.tsx'
 import { Mosaic } from './Artwork.tsx'
 import { Wordmark } from './Brand.tsx'
+import { tr } from '../lib/i18n.ts'
 
 const NAV: { to: '/' | '/search' | '/trending' | '/library'; label: string; icon: (p: { class?: string }) => JSX.Element; exact?: boolean }[] = [
-  { to: '/', label: '홈', icon: House, exact: true },
-  { to: '/search', label: '검색', icon: Search },
-  { to: '/trending', label: '트렌딩', icon: TrendingUp },
-  { to: '/library', label: '보관함', icon: LibraryBig },
+  { to: '/', get label() { return tr('nav.home') }, icon: House, exact: true },
+  { to: '/search', get label() { return tr('nav.search') }, icon: Search },
+  { to: '/trending', get label() { return tr('nav.trending') }, icon: TrendingUp },
+  { to: '/library', get label() { return tr('nav.library') }, icon: LibraryBig },
 ]
 
 /** 사이드바·모바일 홈 머리의 로고 = 워드마크 (components/Brand.tsx) */
@@ -29,11 +30,11 @@ export function Logo(p: { class?: string }) {
 export function Sidebar(p: { inert?: boolean }) {
   const item = 'flex items-center gap-3 rounded-lg px-3 py-2 text-[15px] font-medium text-dim transition-colors hover:text-fg'
   return (
-    <aside class="hidden w-60 shrink-0 flex-col gap-2 border-r border-line bg-panel/60 p-3 md:flex lg:w-64" aria-label="사이드바" inert={p.inert || undefined}>
+    <aside class="hidden w-60 shrink-0 flex-col gap-2 border-r border-line bg-panel/60 p-3 md:flex lg:w-64" aria-label={tr('nav.sidebar')} inert={p.inert || undefined}>
       <div class="px-3 pt-2 pb-4">
         <Logo />
       </div>
-      <nav class="flex flex-col gap-0.5" aria-label="주 메뉴">
+      <nav class="flex flex-col gap-0.5" aria-label={tr('nav.main')}>
         <For each={NAV}>
           {(n) => (
             <Link to={n.to} class={item} activeProps={{ class: '!text-fg bg-white/[0.06]' }} activeOptions={{ exact: n.exact }}>
@@ -45,8 +46,8 @@ export function Sidebar(p: { inert?: boolean }) {
       </nav>
 
       <div class="mt-4 flex items-center justify-between px-3 text-xs font-semibold tracking-wide text-faint">
-        내 플레이리스트
-        <button class="grid size-6 place-items-center rounded-md hover:bg-white/10 hover:text-fg" onClick={() => void createPlaylist()} aria-label="새 플레이리스트">
+        {tr('nav.myPlaylists')}
+        <button class="grid size-6 place-items-center rounded-md hover:bg-white/10 hover:text-fg" onClick={() => void createPlaylist()} aria-label={tr('playlist.new')}>
           <Plus class="size-4" />
         </button>
       </div>
@@ -55,7 +56,7 @@ export function Sidebar(p: { inert?: boolean }) {
           <div class="grid size-9 place-items-center rounded-md bg-gradient-to-br from-violet-500 to-sky-400">
             <Heart class="size-4 text-white" fill="currentColor" />
           </div>
-          <span class="truncate text-sm">좋아요한 곡</span>
+          <span class="truncate text-sm">{tr('nav.liked')}</span>
         </RouteLink>
         <For each={playlists()}>
           {(pl) => (
@@ -63,7 +64,7 @@ export function Sidebar(p: { inert?: boolean }) {
               <Mosaic urls={pl.artwork} class="size-9" />
               <div class="min-w-0">
                 <div class="truncate text-sm">{pl.name}</div>
-                <div class="text-xs text-faint">{pl.count}곡</div>
+                <div class="text-xs text-faint">{tr('count.songs', pl.count)}</div>
               </div>
             </RouteLink>
           )}
@@ -85,7 +86,7 @@ export function Sidebar(p: { inert?: boolean }) {
  */
 export function TabBar(p: { inert?: boolean }) {
   return (
-    <nav class="pb-safe calm-when-sheet grid grid-cols-4 border-t border-line bg-bg/90 backdrop-blur-xl android:bg-bg/97 md:hidden" aria-label="탭" inert={p.inert || undefined}>
+    <nav class="pb-safe calm-when-sheet grid grid-cols-4 border-t border-line bg-bg/90 backdrop-blur-xl android:bg-bg/97 md:hidden" aria-label={tr('nav.tabs')} inert={p.inert || undefined}>
       <For each={NAV}>
         {(n) => (
           <Link

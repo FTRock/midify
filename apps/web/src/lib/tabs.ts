@@ -9,7 +9,7 @@
  *   손을 떼면 지금 화면도 복사본으로 바꿔 끼워 빠져나가게 하고, 그동안 본문 밑에서 진짜 화면을 그린다 (buildGhost).
  */
 import { createSignal } from 'solid-js'
-import { go, inTransit, isTab, TABS, type Tab, tabOf as treeTabOf } from './nav.ts'
+import { go, inTransit, isTab, TABS, type Tab, tabOf as treeTabOf, tabTitle } from './nav.ts'
 import { scrollGlide } from './motion.ts'
 
 export { isTab, TABS, type Tab }
@@ -145,8 +145,6 @@ function coverBox(el: HTMLElement, x: number) {
   return box
 }
 
-const TITLE: Record<Tab, string> = { '/': '홈', '/search': '검색', '/trending': '트렌딩', '/library': '보관함' }
-
 /** 아직 안 가 본 탭: 제목 + 뼈대 (넘어가면 미리 받아 둔 데이터로 바로 채워진다) */
 function placeholder(t: Tab) {
   const rows = Array.from({ length: 9 }, () =>
@@ -155,7 +153,7 @@ function placeholder(t: Tab) {
   const head =
     t === '/search'
       ? '<div class="px-3 pt-3 pb-5"><div class="h-12 rounded-full border border-white/[0.08] bg-raise/70"></div></div>'
-      : `<div class="px-4 pt-6 pb-4"><div class="text-[28px] font-bold tracking-tight">${TITLE[t]}</div></div>`
+      : `<div class="px-4 pt-6 pb-4"><div class="text-[28px] font-bold tracking-tight">${tabTitle(t)}</div></div>`
   return head + rows
 }
 

@@ -9,6 +9,7 @@
 import type { TrackSummary } from '@midify/server'
 import { createRoot, createMemo, createSignal } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
+import { tr } from '../i18n.ts'
 
 /** 화면에 그리는 데 필요한 곡 정보 (곡 키 = 서버 API의 itunesId 칸: iTunes 곡은 iTunes id, YouTube 곡은 -trackId) */
 export interface TrackLite {
@@ -172,7 +173,7 @@ async function audioCache() {
 
 export async function putAudio(trackId: number, blob: Blob) {
   const c = await audioCache()
-  if (!c) throw new Error('이 브라우저는 오프라인 저장을 지원하지 않아요')
+  if (!c) throw new Error(tr('offline.unsupported'))
   await c.put(audioKey(trackId), new Response(blob, { headers: { 'content-type': 'audio/mp4', 'content-length': String(blob.size) } }))
 }
 

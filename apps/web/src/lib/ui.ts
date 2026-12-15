@@ -1,6 +1,7 @@
 /** 화면 어디서나 부르는 가벼운 UI: 토스트, 이름 입력 창, 확인 창, 오른쪽 패널 */
 import { createSignal } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
+import { tr } from './i18n.ts'
 
 // ---------------------------------------------------------------- 토스트
 
@@ -33,7 +34,7 @@ const UNDO_MS = 6000
 export function undoable(text: string, undo: () => Promise<unknown> | void) {
   if (lastUndo) dismissToast(lastUndo.toast)
   const entry = { run: undo, until: Date.now() + UNDO_MS, toast: 0 }
-  entry.toast = toast(text, { ms: UNDO_MS, action: { label: '되돌리기', run: () => void runUndo(entry) } })
+  entry.toast = toast(text, { ms: UNDO_MS, action: { label: tr('common.undo'), run: () => void runUndo(entry) } })
   lastUndo = entry
 }
 
@@ -43,9 +44,9 @@ async function runUndo(entry: NonNullable<typeof lastUndo>) {
   dismissToast(entry.toast)
   try {
     await entry.run()
-    toast('되돌렸어요')
+    toast(tr('common.undone'))
   } catch (e) {
-    toastError(e, '되돌리지 못했어요')
+    toastError(e, tr('common.undoFailed'))
   }
 }
 
@@ -68,12 +69,12 @@ export function announce(text: string) {
 
 /**
  * 실패 이유를 사람이 읽을 한 줄로. 서버가 준 설명은 그대로, 끊김(브라우저마다 다른 영어 문장)·빈 응답·앞단의 HTML 오류 화면은
- * 우리말로 바꾼다
+ * 화면 언어의 문장으로 바꾼다
  */
 export function reasonOf(e: unknown): string {
   const msg = (e instanceof Error ? e.message : String(e ?? '')).trim()
-  if (e instanceof TypeError || /^(failed to fetch|load failed|fetch failed|networkerror|network error)/i.test(msg)) return '서버에 연결하지 못했어요'
-  if (!msg || /^HTTP \d+$/.test(msg) || msg.startsWith('<') || msg.length > 160) return '서버에서 문제가 생겼어요'
+  if (e instanceof TypeError || /^(failed to fetch|load failed|fetch failed|networkerror|network error)/i.test(msg)) return tr('common.noServer')
+  if (!msg || /^HTTP \d+$/.test(msg) || msg.startsWith('<') || msg.length > 160) return tr('common.serverTrouble')
   return msg
 }
 
@@ -89,10 +90,10 @@ export type Dialog =
 export const [dialog, setDialog] = createSignal<Dialog | null>(null)
 
 export const askText = (o: { title: string; placeholder?: string; initial?: string; confirm?: string }) =>
-  new Promise<string | null>((resolve) => setDialog({ kind: 'prompt', confirm: '확인', ...o, resolve }))
+  new Promise<string | null>((resolve) => setDialog({ kind: 'prompt', confirm: tr('common.ok'), ...o, resolve }))
 
 export const askConfirm = (o: { title: string; body?: string; confirm?: string; danger?: boolean }) =>
-  new Promise<boolean>((resolve) => setDialog({ kind: 'confirm', confirm: '확인', ...o, resolve }))
+  new Promise<boolean>((resolve) => setDialog({ kind: 'confirm', confirm: tr('common.ok'), ...o, resolve }))
 
 // ---------------------------------------------------------------- 데스크톱 오른쪽 패널
 

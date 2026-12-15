@@ -1,11 +1,23 @@
-import { expect, test } from 'bun:test'
+import { afterAll, beforeEach, expect, test } from 'bun:test'
+import { setLang } from './i18n.ts'
 import { reasonOf, toastError, toasts, undoable, undoLast } from './ui.ts'
+
+beforeEach(() => setLang('ko'))
+afterAll(() => setLang(null))
 
 test('실패 이유: 서버 설명은 그대로, 끊김·빈 응답·HTML 오류 화면은 우리말로', () => {
   expect(reasonOf(new Error('이미 있는 이름이에요'))).toBe('이미 있는 이름이에요')
   for (const m of ['Failed to fetch', 'Load failed', 'NetworkError when attempting to fetch resource.']) expect(reasonOf(new Error(m))).toBe('서버에 연결하지 못했어요')
   expect(reasonOf(new TypeError('무엇이든'))).toBe('서버에 연결하지 못했어요')
   for (const m of ['', 'HTTP 500', '<!DOCTYPE html><html>502</html>']) expect(reasonOf(new Error(m))).toBe('서버에서 문제가 생겼어요')
+})
+
+test('실패 이유는 화면 언어를 따른다', () => {
+  setLang('en')
+  toastError(new TypeError('Failed to fetch'), 'Added')
+  expect(toasts.at(-1)?.text).toBe("Added: Couldn't reach the server")
+  setLang('ja')
+  expect(reasonOf(new Error('HTTP 500'))).toBe('サーバーで問題が発生しました')
 })
 
 test('실패 알림: 무엇을 못 했는지와 이유를 한 번만 잇는다. 이유는 오류여도 문장이어도', () => {

@@ -4,6 +4,7 @@ import { Portal } from 'solid-js/web'
 import { Motion } from 'solid-motionone'
 import { fx, PresenceList, Reveal } from '../lib/motion.ts'
 import { dialog, setDialog, type Toast, toasts } from '../lib/ui.ts'
+import { tr } from '../lib/i18n.ts'
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
@@ -133,7 +134,7 @@ export function DialogHost() {
               </Show>
               <div class="mt-5 flex justify-end gap-2">
                 <button ref={cancel} type="button" class="rounded-full px-4 py-2 text-sm text-dim hover:text-fg" onClick={() => close(null)}>
-                  취소
+                  {tr('common.cancel')}
                 </button>
                 <button
                   ref={ok}

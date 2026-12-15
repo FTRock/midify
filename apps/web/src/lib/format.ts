@@ -1,3 +1,4 @@
+import { lang, locale, tr } from './i18n.ts'
 export const fmtTime = (s: number) => {
   if (!Number.isFinite(s) || s < 0) s = 0
   const m = Math.floor(s / 60)
@@ -8,7 +9,7 @@ export const fmtMs = (ms: number | null | undefined) => (ms ? fmtTime(ms / 1000)
 
 export const fmtTotal = (sec: number) => {
   const m = Math.round(sec / 60)
-  return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`
+  return tr('time.total', Math.floor(m / 60), m % 60)
 }
 
 const DAY = 86_400_000
@@ -16,61 +17,68 @@ const DAY = 86_400_000
 const daysAgo = (d: Date, now: Date) =>
   Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / DAY)
 
+/** 날짜: '11월 3일' (올해) · '2025년 11월 3일'. 다른 언어는 'Nov 3' · '11月3日' */
+const fmtDate = (d: Date, now: Date, weekday = false) =>
+  d.toLocaleDateString(locale(), {
+    ...(d.getFullYear() === now.getFullYear() ? (weekday ? { weekday: 'short' as const } : {}) : { year: 'numeric' as const }),
+    month: lang() === 'en' ? 'short' : 'long',
+    day: 'numeric',
+  })
+
 /** 들은 때 짧게: '방금' · '12분 전' · '3시간 전' · '어제' · '4일 전' · '11월 3일' · '2025년 11월 3일' */
 export function fmtAgo(iso: string, now = new Date()) {
   const d = new Date(iso)
   const min = Math.floor((now.getTime() - d.getTime()) / 60_000)
-  if (min < 1) return '방금'
-  if (min < 60) return `${min}분 전`
+  if (min < 1) return tr('time.justNow')
+  if (min < 60) return tr('time.minAgo', min)
   const days = daysAgo(d, now)
-  if (days === 0) return `${Math.floor(min / 60)}시간 전`
-  if (days === 1) return '어제'
-  if (days < 7) return `${days}일 전`
-  return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}월 ${d.getDate()}일` : `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`
+  if (days === 0) return tr('time.hourAgo', Math.floor(min / 60))
+  if (days === 1) return tr('time.yesterday')
+  if (days < 7) return tr('time.dayAgo', days)
+  return fmtDate(d, now)
 }
 
 /** 재생 기록의 날짜 묶음 제목: '오늘' · '어제' · '수요일'(이번 주) · '11월 3일 (월)' · '2025년 11월 3일' */
 export function dayLabel(iso: string, now = new Date()) {
   const d = new Date(iso)
   const days = daysAgo(d, now)
-  if (days === 0) return '오늘'
-  if (days === 1) return '어제'
-  const weekday = d.toLocaleDateString('ko-KR', { weekday: 'short' })
-  if (days < 7) return d.toLocaleDateString('ko-KR', { weekday: 'long' })
-  return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}월 ${d.getDate()}일 (${weekday})` : `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`
+  if (days === 0) return tr('time.today')
+  if (days === 1) return tr('time.yesterday')
+  if (days < 7) return d.toLocaleDateString(locale(), { weekday: 'long' })
+  return fmtDate(d, now, true)
 }
 
 /** '오후 3:07' */
-export const fmtClock = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })
+export const fmtClock = (iso: string) => new Date(iso).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' })
 
 export function greeting(d = new Date()) {
   const h = d.getHours()
-  if (h < 5) return '늦은 밤이에요'
-  if (h < 11) return '좋은 아침이에요'
-  if (h < 17) return '좋은 오후예요'
-  if (h < 22) return '좋은 저녁이에요'
-  return '편안한 밤 되세요'
+  if (h < 5) return tr('greet.late')
+  if (h < 11) return tr('greet.morning')
+  if (h < 17) return tr('greet.afternoon')
+  if (h < 22) return tr('greet.evening')
+  return tr('greet.night')
 }
 
 export const COUNTRIES: Record<string, { name: string; flag: string }> = {
-  kr: { name: '한국', flag: '🇰🇷' },
-  us: { name: '미국', flag: '🇺🇸' },
-  jp: { name: '일본', flag: '🇯🇵' },
-  gb: { name: '영국', flag: '🇬🇧' },
-  tw: { name: '대만', flag: '🇹🇼' },
-  de: { name: '독일', flag: '🇩🇪' },
-  fr: { name: '프랑스', flag: '🇫🇷' },
-  br: { name: '브라질', flag: '🇧🇷' },
-  in: { name: '인도', flag: '🇮🇳' },
-  au: { name: '호주', flag: '🇦🇺' },
-  ca: { name: '캐나다', flag: '🇨🇦' },
-  mx: { name: '멕시코', flag: '🇲🇽' },
+  kr: { get name() { return tr('country.kr') }, flag: '🇰🇷' },
+  us: { get name() { return tr('country.us') }, flag: '🇺🇸' },
+  jp: { get name() { return tr('country.jp') }, flag: '🇯🇵' },
+  gb: { get name() { return tr('country.gb') }, flag: '🇬🇧' },
+  tw: { get name() { return tr('country.tw') }, flag: '🇹🇼' },
+  de: { get name() { return tr('country.de') }, flag: '🇩🇪' },
+  fr: { get name() { return tr('country.fr') }, flag: '🇫🇷' },
+  br: { get name() { return tr('country.br') }, flag: '🇧🇷' },
+  in: { get name() { return tr('country.in') }, flag: '🇮🇳' },
+  au: { get name() { return tr('country.au') }, flag: '🇦🇺' },
+  ca: { get name() { return tr('country.ca') }, flag: '🇨🇦' },
+  mx: { get name() { return tr('country.mx') }, flag: '🇲🇽' },
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  pending: '대기 중',
-  matching: '음원 찾는 중',
-  downloading: '받는 중',
-  processing: '변환 중',
-  failed: '못 가져옴',
+  get pending() { return tr('status.pending') },
+  get matching() { return tr('status.matching') },
+  get downloading() { return tr('status.downloading') },
+  get processing() { return tr('status.processing') },
+  get failed() { return tr('status.failed') },
 }

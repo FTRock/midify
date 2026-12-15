@@ -31,6 +31,7 @@ import { Artwork, warmArt } from './Artwork.tsx'
 import { Crossfade } from './Crossfade.tsx'
 import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
 import { LikeButton } from './TrackRow.tsx'
+import { tr } from '../lib/i18n.ts'
 
 /**
  * 재생 위치 막대. 마우스·터치 모두 막대 어디를 눌러도 그 자리로 가고, 끌면 따라온다
@@ -172,7 +173,7 @@ export function Scrubber(p: { class?: string; big?: boolean }) {
           step="5"
           value={shown()}
           disabled={!enabled()}
-          aria-label="재생 위치"
+          aria-label={tr('play.position')}
           aria-valuetext={`${fmtTime(shown())} / ${fmtTime(dur())}`}
           onChange={(e) => engine().seekTrack(Number(e.currentTarget.value))}
         />
@@ -193,8 +194,8 @@ export function PlayButton(p: { class?: string; icon?: string }) {
         engine().toggle()
       }}
       disabled={!player.item}
-      aria-label={player.paused ? '재생' : '일시정지'}
-      title={`${player.paused ? '재생' : '일시정지'} (Space)`}
+      aria-label={player.paused ? tr('play.play') : tr('play.pause')}
+      title={`${player.paused ? tr('play.play') : tr('play.pause')} (Space)`}
       data-testid="play-toggle"
     >
       <Show
@@ -210,7 +211,7 @@ export function PlayButton(p: { class?: string; icon?: string }) {
 }
 
 const REPEAT_NEXT = { off: 'all', all: 'one', one: 'off' } as const
-const REPEAT_LABEL = { off: '반복', all: '전체 반복', one: '한 곡 반복' } as const
+const repeatLabel = (m: keyof typeof REPEAT_NEXT) => tr(`play.repeat.${m}`)
 export const repeatMode = () => me()?.settings.repeat ?? 'off'
 
 /** 켜져 있으면 강조색 + 아래 점 (끄고 켜는 버튼이라는 걸 보이게) */
@@ -237,8 +238,8 @@ export function ShuffleButton(p: { big?: boolean }) {
     <ModeButton
       big={p.big}
       on={shuffleOn()}
-      label="셔플"
-      title={shuffleOn() ? '셔플 끄기 (원래 순서로)' : '셔플'}
+      label={tr('play.shuffle')}
+      title={shuffleOn() ? tr('play.shuffleOff') : tr('play.shuffle')}
       disabled={!queue()?.items.length}
       onClick={() => void setShuffle(!shuffleOn())}
     >
@@ -252,8 +253,8 @@ export function RepeatButton(p: { big?: boolean }) {
     <ModeButton
       big={p.big}
       on={repeatMode() !== 'off'}
-      label={REPEAT_LABEL[repeatMode()]}
-      title={`${REPEAT_LABEL[repeatMode()]}${repeatMode() === 'off' ? '' : ' 중'} (누르면 ${REPEAT_LABEL[REPEAT_NEXT[repeatMode()]]})`}
+      label={repeatLabel(repeatMode())}
+      title={tr('play.repeatHint', repeatLabel(repeatMode()), repeatMode() !== 'off', repeatLabel(REPEAT_NEXT[repeatMode()]))}
       onClick={() => void setRepeat(REPEAT_NEXT[repeatMode()])}
     >
       <Show when={repeatMode() === 'one'} fallback={<Repeat class={p.big ? 'size-[22px]' : 'size-4'} />}>
@@ -268,11 +269,11 @@ export function Transport(p: { big?: boolean }) {
   return (
     <div class={`flex items-center ${p.big ? 'mx-auto w-full max-w-[360px] justify-between' : 'justify-center gap-4'}`}>
       <ShuffleButton big={p.big} />
-      <button class={`${btn} ${p.big ? 'size-12' : 'size-8'}`} onClick={() => engine().prev()} disabled={!player.loaded && !player.local} aria-label="이전 곡" title="이전 곡 (Shift+P)">
+      <button class={`${btn} ${p.big ? 'size-12' : 'size-8'}`} onClick={() => engine().prev()} disabled={!player.loaded && !player.local} aria-label={tr('play.prev')} title={`${tr('play.prev')} (Shift+P)`}>
         <SkipBack class={p.big ? 'size-7' : 'size-[18px]'} fill="currentColor" />
       </button>
       <PlayButton class={p.big ? 'size-16' : 'size-9'} icon={p.big ? 'size-7' : 'size-[18px]'} />
-      <button class={`${btn} ${p.big ? 'size-12' : 'size-8'}`} onClick={() => engine().next()} disabled={!player.item} aria-label="다음 곡" title="다음 곡 (Shift+N)">
+      <button class={`${btn} ${p.big ? 'size-12' : 'size-8'}`} onClick={() => engine().next()} disabled={!player.item} aria-label={tr('play.next')} title={`${tr('play.next')} (Shift+N)`}>
         <SkipForward class={p.big ? 'size-7' : 'size-[18px]'} fill="currentColor" />
       </button>
       <RepeatButton big={p.big} />
@@ -289,7 +290,7 @@ export function Subline(p: { class?: string; link?: boolean }) {
         type="button"
         class="max-w-full truncate text-left hover:text-fg hover:underline"
         onClick={(e) => (e.stopPropagation(), void openArtist(player.item!.itunesId))}
-        aria-label={`${player.item.artist} 아티스트 화면`}
+        aria-label={tr('play.artistScreen', player.item.artist)}
       >
         {player.item.artist}
       </button>
@@ -310,7 +311,7 @@ export function Subline(p: { class?: string; link?: boolean }) {
         }
       >
         <span class="inline-flex items-center gap-1 text-accent">
-          <LoaderCircle class="size-3 animate-spin" /> 곡을 준비하는 중
+          <LoaderCircle class="size-3 animate-spin" /> {tr('play.preparing')}
         </span>
       </Show>
     </div>
@@ -329,9 +330,9 @@ function VolumeControl() {
       <button
         class={`grid size-8 place-items-center rounded-full transition-colors hover:bg-white/10 ${muted() ? 'text-accent' : 'text-dim hover:text-fg'}`}
         onClick={() => toggleMute()}
-        aria-label="음소거"
+        aria-label={tr('play.mute')}
         aria-pressed={muted()}
-        title={`${muted() ? '음소거 해제' : '음소거'} (M)`}
+        title={`${muted() ? tr('play.unmute') : tr('play.mute')} (M)`}
       >
         <Dynamic component={icon()} class="size-[18px]" />
       </button>
@@ -348,7 +349,7 @@ function VolumeControl() {
           setVolume(Number(e.currentTarget.value))
           direct = false
         }}
-        aria-label="음량"
+        aria-label={tr('play.volume')}
         aria-valuetext={`${Math.round(level() * 100)}%`}
       />
     </div>
@@ -369,11 +370,11 @@ export function PlayerBar(p: { inert?: boolean }) {
       <div class="flex min-w-0 items-center gap-3">
         <Show
           when={player.item}
-          fallback={<div class="text-sm text-faint">듣고 싶은 곡을 골라보세요</div>}
+          fallback={<div class="text-sm text-faint">{tr('play.pickSong')}</div>}
         >
           {(item) => (
             <>
-              <button class="shrink-0" onClick={openNow} aria-label="재생 화면 열기">
+              <button class="shrink-0" onClick={openNow} aria-label={tr('play.openNow')}>
                 <Artwork url={item().artworkUrl} class="size-14" size={200} fade />
               </button>
               <Crossfade key={item().trackId} class="min-w-0">
@@ -404,13 +405,13 @@ export function PlayerBar(p: { inert?: boolean }) {
         <Show when={canSetVolume()}>
           <VolumeControl />
         </Show>
-        <button class={iconBtn(panel() === 'lyrics')} onClick={() => togglePanel('lyrics')} aria-label="가사" aria-pressed={panel() === 'lyrics'} title="가사 (Y)">
+        <button class={iconBtn(panel() === 'lyrics')} onClick={() => togglePanel('lyrics')} aria-label={tr('nav.lyrics')} aria-pressed={panel() === 'lyrics'} title={`${tr('nav.lyrics')} (Y)`}>
           <MicVocal class="size-[18px]" />
         </button>
-        <button class={iconBtn(panel() === 'queue')} onClick={() => togglePanel('queue')} aria-label="재생 목록" aria-pressed={panel() === 'queue'} title="재생 목록 (Q)">
+        <button class={iconBtn(panel() === 'queue')} onClick={() => togglePanel('queue')} aria-label={tr('nav.queue')} aria-pressed={panel() === 'queue'} title={`${tr('nav.queue')} (Q)`}>
           <ListMusic class="size-[18px]" />
         </button>
-        <button class={iconBtn(false)} onClick={openNow} aria-label="크게 보기" title="크게 보기 (F)">
+        <button class={iconBtn(false)} onClick={openNow} aria-label={tr('play.big')} title={`${tr('play.big')} (F)`}>
           <ChevronDown class="size-[18px] rotate-180" />
         </button>
       </div>
@@ -455,7 +456,7 @@ export function MiniPlayer(p: { covered?: boolean }) {
               <button
                 class="tap-y grid size-10 place-items-center rounded-full text-dim active:scale-90"
                 onClick={(e) => (e.stopPropagation(), engine().next())}
-                aria-label="다음 곡"
+                aria-label={tr('play.next')}
               >
                 <SkipForward class="size-[18px]" fill="currentColor" />
               </button>

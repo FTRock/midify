@@ -3,6 +3,7 @@
  * 이어폰·스피커가 기기마다 달라서. 실제 처리는 player/fx.ts.
  */
 import { createStore } from 'solid-js/store'
+import type { PlainKey } from './i18n.ts'
 
 export type EqPresetId = 'flat' | 'bass' | 'treble' | 'vocal' | 'acoustic' | 'electronic' | 'custom'
 
@@ -28,13 +29,13 @@ export const EQ_BANDS: { freq: number; type: BiquadFilterType; label: string }[]
   { freq: 14000, type: 'highshelf', label: '14k' },
 ]
 
-export const EQ_PRESETS: { id: Exclude<EqPresetId, 'custom'>; name: string; gains: number[] }[] = [
-  { id: 'flat', name: '끔', gains: [0, 0, 0, 0, 0] },
-  { id: 'bass', name: '저음 강조', gains: [6, 4, 0, 0, 0] },
-  { id: 'treble', name: '고음 강조', gains: [0, 0, 0, 3, 6] },
-  { id: 'vocal', name: '보컬', gains: [-2, -1, 3, 4, 1] },
-  { id: 'acoustic', name: '어쿠스틱', gains: [3, 2, 0, 2, 3] },
-  { id: 'electronic', name: '일렉트로닉', gains: [5, 2, -1, 2, 4] },
+export const EQ_PRESETS: { id: Exclude<EqPresetId, 'custom'>; name: PlainKey; gains: number[] }[] = [
+  { id: 'flat', name: 'common.off', gains: [0, 0, 0, 0, 0] },
+  { id: 'bass', name: 'sound.eq.bass', gains: [6, 4, 0, 0, 0] },
+  { id: 'treble', name: 'sound.eq.treble', gains: [0, 0, 0, 3, 6] },
+  { id: 'vocal', name: 'sound.eq.vocal', gains: [-2, -1, 3, 4, 1] },
+  { id: 'acoustic', name: 'sound.eq.acoustic', gains: [3, 2, 0, 2, 3] },
+  { id: 'electronic', name: 'sound.eq.electronic', gains: [5, 2, -1, 2, 4] },
 ]
 
 export const DEFAULT_SOUND: SoundSettings = { normalize: true, gapless: true, crossfade: 0, eq: { preset: 'flat', gains: [0, 0, 0, 0, 0] } }

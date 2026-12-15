@@ -76,10 +76,6 @@ export function fetchDesktopApp(): Promise<(DesktopApp & { os: 'mac' | 'windows'
 
 export const fmtMB = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`
 
-/** Windows 앱 설치 안내 (서명 인증서가 없어 처음 한 번 SmartScreen이 막는다) */
-export const WINDOWS_HOWTO =
-  'Windows 10·11 · 받은 설치 파일을 실행하세요. ‘Windows의 PC 보호’가 뜨면 ‘추가 정보’ › ‘실행’. 관리자 권한 없이 깔리고, 서버 주소는 들어가 있어서 아이디·비밀번호만 넣으면 돼요.'
-
 export function detectBrowser(): Browser {
   const ua = navigator.userAgent
   // 앱 안 브라우저 먼저 (UA에 Safari·Chrome도 같이 들어 있다)

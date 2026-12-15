@@ -22,6 +22,7 @@ import { me } from '../lib/library.ts'
 import { createQ, queryClient } from '../lib/query.ts'
 import { playTracks } from '../lib/queue.ts'
 import { onPrefetch } from '../lib/tabs.ts'
+import { tr } from '../lib/i18n.ts'
 
 const RECENT_KEY = 'midify.recentSearches'
 const LAST_KEY = 'midify.lastSearch'
@@ -133,13 +134,13 @@ export function SearchPage() {
           <input
             ref={input}
             type="search"
-            aria-label="검색"
+            aria-label={tr('nav.search')}
             enterkeyhint="search"
             autocomplete="off"
             autocorrect="off"
             spellcheck={false}
             class="h-12 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-faint [&::-webkit-search-cancel-button]:hidden"
-            placeholder="노래, 아티스트, 앨범"
+            placeholder={tr('search.placeholder')}
             value={initial}
             onInput={(e) => setText(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -159,7 +160,7 @@ export function SearchPage() {
                 setQuery('')
                 input?.focus()
               }}
-              aria-label="지우기"
+              aria-label={tr('search.clear')}
             >
               <X class="size-4" />
             </button>
@@ -177,8 +178,8 @@ export function SearchPage() {
                 <Show when={!recentPlays.isPending}>
                   <div class="flex flex-col items-center px-6 pt-16 text-center">
                     <SearchIcon class="size-10 text-faint" stroke-width={1.5} />
-                    <p class="mt-4 font-medium">듣고 싶은 곡을 찾아보세요</p>
-                    <p class="mt-1 text-sm text-dim">노래 제목, 아티스트, 앨범 이름으로 찾을 수 있어요</p>
+                    <p class="mt-4 font-medium">{tr('search.emptyTitle')}</p>
+                    <p class="mt-1 text-sm text-dim">{tr('search.emptyBody')}</p>
                   </div>
                 </Show>
               }
@@ -187,9 +188,9 @@ export function SearchPage() {
                 <Show when={recent().length}>
                   <div class="px-2">
                     <div class="mb-3 flex items-center justify-between">
-                      <h2 class="text-sm font-semibold text-dim">최근 검색</h2>
+                      <h2 class="text-sm font-semibold text-dim">{tr('search.recent')}</h2>
                       <button class="text-xs text-faint hover:text-fg" onClick={() => (setRecent([]), localStorage.removeItem(RECENT_KEY))}>
-                        모두 지우기
+                        {tr('common.clearAll')}
                       </button>
                     </div>
                     <div class="flex flex-wrap gap-2">
@@ -214,7 +215,7 @@ export function SearchPage() {
               <ErrorNote
                 error={
                   results.error instanceof ApiError && results.error.status === 429
-                    ? new Error('지금 검색이 몰려 있어요. 잠시 후 자동으로 다시 시도해요')
+                    ? new Error(tr('search.busy'))
                     : results.error
                 }
               />
@@ -223,7 +224,7 @@ export function SearchPage() {
           <Show when={!results.isPending || results.data} fallback={<TrackListSkeleton />}>
             <Show
               when={tracks().length > 0}
-              fallback={<Show when={!busy()}><p class="px-4 pt-10 text-center text-dim">'{term()}'에 맞는 곡이 없어요</p></Show>}
+              fallback={<Show when={!busy()}><p class="px-4 pt-10 text-center text-dim">{tr('search.none', term())}</p></Show>}
             >
               <div class={`transition-opacity ${results.isPlaceholderData ? 'opacity-60' : ''}`}>
                 <TrackList

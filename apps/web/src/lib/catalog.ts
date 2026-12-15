@@ -2,6 +2,7 @@
 import { api, unwrap } from './api.ts'
 import { catalogHref, currentPage, go } from './nav.ts'
 import { toast, toastError } from './ui.ts'
+import { tr } from './i18n.ts'
 
 type Links = { artistId: number | null; collectionId: number | null }
 const cache = new Map<number, Promise<Links>>()
@@ -20,7 +21,7 @@ export async function openArtist(itunesId: number) {
   try {
     const l = await linksOf(itunesId)
     if (l.artistId) go(catalogHref('artist', l.artistId, currentPage()))
-    else toast('아티스트 정보를 찾지 못했어요')
+    else toast(tr('catalog.noArtist'))
   } catch (e) {
     toastError(e)
   }
@@ -30,7 +31,7 @@ export async function openAlbum(itunesId: number) {
   try {
     const l = await linksOf(itunesId)
     if (l.collectionId) go(catalogHref('album', l.collectionId, currentPage()))
-    else toast('앨범 정보를 찾지 못했어요')
+    else toast(tr('catalog.noAlbum'))
   } catch (e) {
     toastError(e)
   }

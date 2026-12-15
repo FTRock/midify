@@ -28,6 +28,7 @@
  * 기록 칸 번호(TanStack history의 __TSR_index)마다 어떤 화면이었는지 적어 둔다 (탭 단위 sessionStorage).
  */
 import type { RouterHistory } from '@tanstack/solid-router'
+import { tr, type PlainKey } from './i18n.ts'
 
 // ---------------------------------------------------------------- 트리 (순수 함수)
 
@@ -141,25 +142,25 @@ export function legacyPath(path: string): string | null {
   return m ? playlistHref(Number(m[1])) : null
 }
 
-const TITLE: Record<Kind, string> = {
-  tab: '',
-  settings: '설정',
-  admin: '관리',
-  queue: '재생 목록',
-  liked: '좋아요한 곡',
-  playlist: '플레이리스트',
-  history: '재생 기록',
-  artist: '아티스트',
-  album: '앨범',
-  now: '지금 재생 중',
+const TITLE: Record<Exclude<Kind, 'tab'>, PlainKey> = {
+  settings: 'nav.settings',
+  admin: 'nav.admin',
+  queue: 'nav.queue',
+  liked: 'nav.liked',
+  playlist: 'nav.playlist',
+  history: 'nav.history',
+  artist: 'nav.artist',
+  album: 'nav.album',
+  now: 'nav.now',
 }
-const TAB_TITLE: Record<Tab, string> = { '/': '홈', '/search': '검색', '/trending': '트렌딩', '/library': '보관함' }
+const TAB_TITLE: Record<Tab, PlainKey> = { '/': 'nav.home', '/search': 'nav.search', '/trending': 'nav.trending', '/library': 'nav.library' }
+export const tabTitle = (t: Tab) => tr(TAB_TITLE[t])
 
 /** 화면 이름 (탭 제목, 화면 읽기 안내) */
 export function titleOf(path: string): string {
   const top = topOf(path)
   if (!top) return 'midify'
-  return top.kind === 'tab' ? TAB_TITLE[top.path as Tab] : TITLE[top.kind]
+  return top.kind === 'tab' ? tabTitle(top.path as Tab) : tr(TITLE[top.kind])
 }
 
 // ---------------------------------------------------------------- 기록 (브라우저 history)

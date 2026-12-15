@@ -6,6 +6,7 @@ import { turn } from '../lib/turn.ts'
 import { activeLine, parseLrc } from '../player/lyrics.ts'
 import { addLyricSource, scrubTarget } from '../player/scrub.ts'
 import { engine, player } from '../player/store.ts'
+import { tr } from '../lib/i18n.ts'
 
 /** 어느 곡의 가사인지 같이 들고 있는다: 곡이 막 바뀐 순간엔 아직 앞 곡의 가사가 남아 있다 */
 const lyricsQuery = (trackId: number | undefined) => ({
@@ -148,12 +149,12 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
       onKeyDown={(e) => ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key) && onUserScroll()}
       data-testid="lyrics"
     >
-      <Show when={trackId() !== undefined} fallback={<Empty text="재생 중인 곡이 없어요" />}>
-        <Show when={!loading()} fallback={<Empty text="가사 불러오는 중…" />}>
+      <Show when={trackId() !== undefined} fallback={<Empty text={tr('play.nothing')} />}>
+        <Show when={!loading()} fallback={<Empty text={tr('lyrics.loading')} />}>
           <Show
             when={lines().length > 0}
             fallback={
-              <Show when={data()?.plain} fallback={<Empty text={data()?.instrumental ? '연주곡이에요' : '가사를 찾지 못했어요'} />}>
+              <Show when={data()?.plain} fallback={<Empty text={data()?.instrumental ? tr('lyrics.instrumental') : tr('lyrics.none')} />}>
                 <p class={`whitespace-pre-line py-6 leading-relaxed text-dim ${p.big ? 'text-xl font-semibold' : 'text-[15px]'}`}>{data()!.plain}</p>
               </Show>
             }

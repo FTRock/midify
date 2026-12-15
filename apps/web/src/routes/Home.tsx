@@ -17,8 +17,8 @@ import { createQ, queryClient } from '../lib/query.ts'
 import { playPlaylist, playTracks } from '../lib/queue.ts'
 import { onPrefetch } from '../lib/tabs.ts'
 import { playlistMenu, withMenu } from './Library.tsx'
+import { tr } from '../lib/i18n.ts'
 
-const REASON = { flow: '자주 이어 들음', similar: '비슷한 분위기', artist: '같은 아티스트', chart: '인기' } as const
 
 const homeQuery = () => ({ queryKey: ['home'], queryFn: () => unwrap(api.home.get()), staleTime: 60_000 })
 
@@ -43,11 +43,11 @@ export function HomePage() {
         {/* 모바일엔 사이드바가 없으니 설정(계정·로그아웃·비밀번호)으로 가는 입구를 여기에 */}
         <div class="mb-6 flex items-center justify-between md:hidden">
           <Logo class="!text-[28px]" />
-          <Link to="/settings" aria-label="설정" class="grid size-9 place-items-center rounded-full bg-white/[0.1] text-sm font-semibold active:bg-white/[0.18]">
+          <Link to="/settings" aria-label={tr('nav.settings')} class="grid size-9 place-items-center rounded-full bg-white/[0.1] text-sm font-semibold active:bg-white/[0.18]">
             {(me()?.name ?? '?').slice(0, 1).toUpperCase()}
           </Link>
         </div>
-        <p class="text-sm text-dim">{me()?.name ? `${me()!.name}님,` : ''}</p>
+        <p class="text-sm text-dim">{me()?.name ? tr('home.hello', me()!.name) : ''}</p>
         <h1 class="text-[28px] font-bold tracking-tight md:text-4xl">{greeting()}</h1>
 
         {/* 빠른 바로가기: 좋아요 + 플레이리스트 */}
@@ -56,7 +56,7 @@ export function HomePage() {
             <div class="grid size-14 shrink-0 place-items-center bg-gradient-to-br from-violet-500 to-sky-400">
               <Heart class="size-5 text-white" fill="currentColor" />
             </div>
-            <span class="truncate text-sm font-semibold">좋아요한 곡</span>
+            <span class="truncate text-sm font-semibold">{tr('nav.liked')}</span>
           </RouteLink>
           <For each={(d()?.playlists ?? []).slice(0, 7)}>
             {(pl) => (
@@ -70,7 +70,7 @@ export function HomePage() {
                 <button
                   class="hidden size-8 shrink-0 place-items-center rounded-full bg-fg text-bg shadow-lg group-hover:grid"
                   onClick={(e) => (e.preventDefault(), e.stopPropagation(), void playPlaylist(pl.id))}
-                  aria-label={`${pl.name} 재생`}
+                  aria-label={tr('play.itemAria', pl.name)}
                 >
                   <Play class="size-3.5 translate-x-px" fill="currentColor" />
                 </button>
@@ -90,20 +90,20 @@ export function HomePage() {
         fallback={
           <Show when={offline()} fallback={<For each={[1, 2, 3]}>{() => <ShelfSkeleton />}</For>}>
             <SavedSection class="mt-8 px-2 md:px-6" />
-            <p class="px-4 pt-6 text-sm text-faint md:px-8">오프라인이에요. 다시 연결되면 추천과 최근 들은 곡이 돌아와요.</p>
+            <p class="px-4 pt-6 text-sm text-faint md:px-8">{tr('home.offline')}</p>
           </Show>
         }
       >
         <Show when={d()!.recent.length}>
-          <Shelf title="최근 들은 곡">
+          <Shelf title={tr('home.recent')}>
             <For each={d()!.recent}>{(t, i) => <TrackCard track={t} onPlay={() => void playTracks(ids(d()!.recent), i())} />}</For>
           </Shelf>
         </Show>
 
         <Show when={d()!.recommendations.length}>
-          <Shelf title="추천" sub="최근 들은 곡과 좋아요로 골랐어요">
+          <Shelf title={tr('home.recommended')} sub={tr('home.recommendedSub')}>
             <For each={d()!.recommendations}>
-              {(t) => <TrackCard track={t} badge={REASON[t.reason]} onPlay={() => void playTracks([t.itunesId])} />}
+              {(t) => <TrackCard track={t} badge={tr(`home.reason.${t.reason}`)} onPlay={() => void playTracks([t.itunesId])} />}
             </For>
           </Shelf>
         </Show>
@@ -112,15 +112,15 @@ export function HomePage() {
           <section class="@container px-2 md:px-6">
             <div class="mb-2 flex items-end justify-between px-2">
               <h2 class="text-xl font-bold tracking-tight">
-                {COUNTRIES[d()!.chart!.country]?.flag} {COUNTRIES[d()!.chart!.country]?.name ?? d()!.chart!.country} 인기 차트
+                {COUNTRIES[d()!.chart!.country]?.flag} {tr('home.chart', COUNTRIES[d()!.chart!.country]?.name ?? d()!.chart!.country)}
               </h2>
               <Link
                 to="/trending"
                 search={{ country: d()!.chart!.country }}
                 class="shrink-0 text-sm font-medium text-dim hover:text-fg"
-                aria-label="인기 차트 모두 보기"
+                aria-label={tr('home.chartAll')}
               >
-                모두 보기
+                {tr('common.seeAll')}
               </Link>
             </div>
             {/* 넓으면 두 단: 1~5위 왼쪽, 6~10위 오른쪽 */}
@@ -135,10 +135,10 @@ export function HomePage() {
 
         <Show when={!d()!.recent.length}>
           <div class="mx-4 rounded-2xl border border-line bg-panel p-6 md:mx-8">
-            <div class="text-lg font-semibold">처음 오셨네요 👋</div>
-            <p class="mt-1 text-sm text-dim">곡을 검색해서 들어보세요. 들을수록 추천이 나에게 맞춰져요.</p>
+            <div class="text-lg font-semibold">{tr('home.first')}</div>
+            <p class="mt-1 text-sm text-dim">{tr('home.firstBody')}</p>
             <Link to="/search" class="mt-4 inline-block rounded-full bg-fg px-5 py-2 text-sm font-semibold text-bg">
-              검색하러 가기
+              {tr('home.goSearch')}
             </Link>
           </div>
         </Show>

@@ -6,6 +6,7 @@ import { historyHref } from '../lib/nav.ts'
 import type { HistoryItem } from '../lib/history.ts'
 import { RouteLink } from './RouteLink.tsx'
 import { TrackList } from './TrackRow.tsx'
+import { tr } from '../lib/i18n.ts'
 
 export function RecentPlays(p: {
   items: HistoryItem[]
@@ -17,12 +18,12 @@ export function RecentPlays(p: {
   const path = useRouterState({ select: (s) => s.location.pathname })
   return (
     <Show when={p.items.length}>
-      <section class={p.class} aria-label="최근 재생">
+      <section class={p.class} aria-label={tr('recent.title')}>
         <div class={`flex items-end justify-between px-2 ${p.small ? 'mb-1' : 'mb-2'}`}>
-          <h2 class={p.small ? 'text-sm font-semibold text-dim' : 'text-xl font-bold tracking-tight'}>최근 재생</h2>
+          <h2 class={p.small ? 'text-sm font-semibold text-dim' : 'text-xl font-bold tracking-tight'}>{tr('recent.title')}</h2>
           {/* 연 탭 아래의 재생 기록 (검색 → /search/history, 보관함 → /library/history): 뒤로 = 연 탭 */}
           <RouteLink href={historyHref(path())} class={`shrink-0 font-medium text-dim hover:text-fg ${p.small ? 'text-xs' : 'text-sm'}`}>
-            모두 보기
+            {tr('common.seeAll')}
           </RouteLink>
         </div>
         <TrackList tracks={p.items} meta={(t) => fmtAgo((t as HistoryItem).playedAt)} onPlay={(i) => p.onPlay(p.items, i)} />

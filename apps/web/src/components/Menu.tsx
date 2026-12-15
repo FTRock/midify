@@ -7,6 +7,7 @@ import { createComputed, createEffect, createMemo, createSignal, For, type JSX, 
 import { Portal } from 'solid-js/web'
 import { swipeDownToClose } from '../lib/gestures.ts'
 import { fx, Reveal } from '../lib/motion.ts'
+import { tr } from '../lib/i18n.ts'
 
 export interface MenuItem {
   label: string
@@ -134,7 +135,7 @@ export function MenuHost() {
                   if (narrow()) swipeDownToClose(el, () => close(false))
                 }}
                 role="menu"
-                aria-label={shown()?.title ?? '메뉴'}
+                aria-label={shown()?.title ?? tr('common.menu')}
               >
                 <Show when={narrow()}>
                   <div class="mx-auto mb-2 h-1 w-10 rounded-full bg-line" />
@@ -149,7 +150,7 @@ export function MenuHost() {
                     class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-dim outline-none hover:bg-white/5 focus-visible:bg-white/[0.07]"
                     onClick={() => setStack((s) => s.slice(0, -1))}
                   >
-                    <ChevronLeft class="size-4" /> 뒤로
+                    <ChevronLeft class="size-4" /> {tr('nav.back')}
                   </button>
                 </Show>
                 <div class={`thin-scrollbar overflow-y-auto ${narrow() ? 'max-h-[60vh] pb-3' : 'max-h-[400px]'}`}>

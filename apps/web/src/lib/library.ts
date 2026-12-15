@@ -7,6 +7,7 @@ import { likesPinned, offlineData, playlistPinned } from './offline/store.ts'
 import { kick } from './offline/sync.ts'
 import { observeGlobal, queryClient } from './query.ts'
 import { askConfirm, askText, toast, toastError, undoable } from './ui.ts'
+import { tr } from './i18n.ts'
 
 export const meQuery = observeGlobal({ queryKey: ['me'], queryFn: () => unwrap(api.me.get()), staleTime: 5 * 60_000 })
 export const me = () => meQuery.data
@@ -50,13 +51,13 @@ export async function toggleLike(itunesId: number, opts: { tell?: boolean } = {}
   show(!liked)
   try {
     const r = liked ? await unwrap(api.likes({ itunesId }).delete()) : await unwrap(api.likes({ itunesId }).put())
-    if (!r.ok) throw new Error('곡 정보를 찾지 못했어요')
+    if (!r.ok) throw new Error(tr('track.notFound'))
     void queryClient.invalidateQueries({ queryKey: ['liked'] })
     if (likesPinned()) kick({ lists: true }) // 좋아요한 곡을 저장 중이면 따라 받기·지우기
-    if (opts.tell) toast(liked ? '좋아요를 취소했어요' : '좋아요한 곡에 넣었어요')
+    if (opts.tell) toast(tr(liked ? 'track.unliked' : 'track.liked'))
   } catch (e) {
     show(liked)
-    toastError(e, liked ? '좋아요를 취소하지 못했어요' : '좋아요한 곡에 넣지 못했어요')
+    toastError(e, tr(liked ? 'track.unlikeFailed' : 'track.likeFailed'))
   } finally {
     void queryClient.invalidateQueries({ queryKey: ['likes', 'ids'] })
   }
@@ -65,15 +66,15 @@ export async function toggleLike(itunesId: number, opts: { tell?: boolean } = {}
 // ---------------------------------------------------------------- 플레이리스트
 
 export async function createPlaylist(opts: { itunesIds?: number[]; fromQueue?: boolean } = {}): Promise<PlaylistInfo | null> {
-  const name = await askText({ title: '새 플레이리스트', placeholder: '이름', confirm: '만들기' })
+  const name = await askText({ title: tr('playlist.new'), placeholder: tr('common.name'), confirm: tr('playlist.create') })
   if (!name?.trim()) return null
   try {
     const pl = await unwrap(api.playlists.post({ name: name.trim(), ...opts }))
     refreshLibrary()
-    toast(`'${pl.name}' 만들었어요${pl.count ? ` · ${pl.count}곡` : ''}`)
+    toast(tr('playlist.created', pl.name, pl.count))
     return pl
   } catch (e) {
-    toastError(e, '플레이리스트를 만들지 못했어요')
+    toastError(e, tr('playlist.createFailed'))
     return null
   }
 }
@@ -82,35 +83,35 @@ export async function addToPlaylist(pl: Pick<PlaylistInfo, 'id' | 'name'>, itune
   try {
     const r = await unwrap(api.playlists({ id: pl.id }).tracks.post({ itunesIds }))
     refreshLibrary(pl.id)
-    toast(r.added ? `'${pl.name}'에 추가했어요` : `이미 '${pl.name}'에 있어요`)
+    toast(r.added ? tr('playlist.added', pl.name) : tr('playlist.already', pl.name))
   } catch (e) {
-    toastError(e, '플레이리스트에 추가하지 못했어요')
+    toastError(e, tr('playlist.addFailed'))
   }
 }
 
 export async function renamePlaylist(pl: Pick<PlaylistInfo, 'id' | 'name'>) {
-  const name = await askText({ title: '이름 바꾸기', initial: pl.name, confirm: '저장' })
+  const name = await askText({ title: tr('common.rename'), initial: pl.name, confirm: tr('common.save') })
   if (!name?.trim() || name.trim() === pl.name) return
   try {
     await unwrap(api.playlists({ id: pl.id }).patch({ name: name.trim() }))
     refreshLibrary(pl.id)
-    toast(`이름을 바꿨어요: ${name.trim()}`)
+    toast(tr('common.renamed', name.trim()))
   } catch (e) {
-    toastError(e, '이름을 바꾸지 못했어요')
+    toastError(e, tr('common.renameFailed'))
   }
 }
 
 export async function deletePlaylist(pl: Pick<PlaylistInfo, 'id' | 'name'>): Promise<boolean> {
   const { name } = pl // 지우고 나면 화면의 목록에서 빠진다
-  const ok = await askConfirm({ title: `'${name}' 삭제`, body: '플레이리스트만 지워지고 곡은 그대로 남아요.', confirm: '삭제', danger: true })
+  const ok = await askConfirm({ title: tr('playlist.deleteTitle', name), body: tr('playlist.deleteBody'), confirm: tr('common.delete'), danger: true })
   if (!ok) return false
   try {
     await unwrap(api.playlists({ id: pl.id }).delete())
     refreshLibrary(pl.id)
-    toast(`'${name}' 삭제했어요`)
+    toast(tr('playlist.deleted', name))
     return true
   } catch (e) {
-    toastError(e, '플레이리스트를 삭제하지 못했어요')
+    toastError(e, tr('playlist.deleteFailed'))
     return false
   }
 }
@@ -122,13 +123,13 @@ export async function removeFromPlaylist(playlistId: number, index: number, trac
     await unwrap(api.playlists({ id: playlistId }).tracks({ index }).delete())
     refreshLibrary(playlistId)
     if (gone) {
-      undoable(`플레이리스트에서 뺌: ${gone.title}`, async () => {
+      undoable(tr('playlist.removed', gone.title), async () => {
         await unwrap(api.playlists({ id: playlistId }).tracks.post({ itunesIds: [gone.itunesId], at: index }))
         refreshLibrary(playlistId)
       })
-    } else toast('플레이리스트에서 뺐어요')
+    } else toast(tr('playlist.removedOne'))
   } catch (e) {
-    toastError(e, '플레이리스트에서 빼지 못했어요')
+    toastError(e, tr('playlist.removeFailed'))
   }
 }
 
@@ -148,7 +149,7 @@ export async function moveInPlaylist(playlistId: number, from: number, to: numbe
   try {
     await unwrap(api.playlists({ id: playlistId }).move.post({ from, to }))
   } catch (e) {
-    toastError(e, '순서를 바꾸지 못했어요')
+    toastError(e, tr('common.moveFailed'))
   } finally {
     refreshLibrary(playlistId)
   }
@@ -159,13 +160,13 @@ export async function moveInPlaylist(playlistId: number, from: number, to: numbe
 /** 반복 모드: 화면·엔진에 바로 반영하고(낙관적) 서버에 저장 (기기 간 공유) */
 export async function setRepeat(mode: UserSettings['repeat']) {
   queryClient.setQueryData(['me'], (old: { settings: UserSettings } | undefined) => old && { ...old, settings: { ...old.settings, repeat: mode } })
-  if (await updateMe({ settings: { repeat: mode } })) toast(mode === 'one' ? '한 곡 반복' : mode === 'all' ? '전체 반복' : '반복 끔')
+  if (await updateMe({ settings: { repeat: mode } })) toast(tr(mode === 'off' ? 'play.repeatOffToast' : `play.repeat.${mode}`))
 }
 
 /** 자동 재생 (끄면 큐·플레이리스트만 재생하고 멈춘다) */
 export async function setAutoplay(on: boolean) {
   queryClient.setQueryData(['me'], (old: { settings: UserSettings } | undefined) => old && { ...old, settings: { ...old.settings, autoplay: on } })
-  if (await updateMe({ settings: { autoplay: on } })) toast(on ? '자동 재생 켬: 큐가 끝나면 어울리는 곡을 이어서' : '자동 재생 끔: 큐(플레이리스트)만 재생')
+  if (await updateMe({ settings: { autoplay: on } })) toast(tr(on ? 'queue.autoplayOn' : 'queue.autoplayOff'))
 }
 
 /**
@@ -184,7 +185,7 @@ export async function updateMe(patch: { name?: string; settings?: Partial<UserSe
     void queryClient.invalidateQueries({ queryKey: ['home'] })
     return true
   } catch (e) {
-    toastError(e, '설정을 저장하지 못했어요')
+    toastError(e, tr('set.saveFailed'))
     return false
   }
 }

@@ -8,6 +8,7 @@
  */
 import { css, EASE } from './motion.ts'
 import { announce } from './ui.ts'
+import { tr } from './i18n.ts'
 
 /** 가장 최근 키보드 이동만 포커스를 되돌린다 */
 let focusToken = 0
@@ -91,7 +92,7 @@ export function reorderHandle(handle: HTMLElement, o: ReorderOptions) {
     const key = row.dataset.flipKey
     void Promise.resolve(o.onMove(from, to)).then(() => {
       refocus(list, to, key)
-      announce(`${name}: ${to + 1}번째로`)
+      announce(tr('track.movedTo', name, to + 1))
     })
   })
 

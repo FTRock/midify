@@ -12,6 +12,7 @@ import { fromYoutube, YoutubeBadge } from './SourceBadge.tsx'
 import { Eq, type Track, trackMenu } from './TrackRow.tsx'
 import { openMenu } from './Menu.tsx'
 import { UpButton } from './UpButton.tsx'
+import { tr } from '../lib/i18n.ts'
 
 /**
  * 가로로 넘기는 선반 (홈). 마우스 기기엔 머리 오른쪽에 ‹ › (휠만 있는 마우스로는 가로로 못 넘긴다)
@@ -65,10 +66,10 @@ export function Shelf(p: { title: string; sub?: string; action?: JSX.Element; ch
           {p.action}
           <Show when={!(edge().start && edge().end)}>
             <div class="hidden gap-1 [@media(hover:hover)]:flex">
-              <button class={arrow} onClick={() => page(-1)} disabled={edge().start} aria-label={`${p.title} 앞으로 넘기기`}>
+              <button class={arrow} onClick={() => page(-1)} disabled={edge().start} aria-label={tr('shelf.prev', p.title)}>
                 <ChevronLeft class="size-[18px]" />
               </button>
-              <button class={arrow} onClick={() => page(1)} disabled={edge().end} aria-label={`${p.title} 뒤로 넘기기`}>
+              <button class={arrow} onClick={() => page(1)} disabled={edge().end} aria-label={tr('shelf.next', p.title)}>
                 <ChevronRight class="size-[18px]" />
               </button>
             </div>
@@ -176,10 +177,10 @@ export function PageTitle(p: { children: JSX.Element; sub?: JSX.Element; right?:
 export function ErrorNote(p: { error: Error | null; retry?: () => void }) {
   return (
     <div class="mx-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-red-200 md:mx-8">
-      {p.error?.message ?? '불러오지 못했어요'}
+      {p.error?.message ?? tr('common.loadFailed')}
       <Show when={p.retry}>
         <button class="ml-2 underline" onClick={() => p.retry!()}>
-          다시 시도
+          {tr('common.retry')}
         </button>
       </Show>
     </div>

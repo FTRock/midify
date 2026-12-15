@@ -18,6 +18,7 @@ import { createSignal, For, type JSX, onCleanup, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Wordmark } from '../components/Brand.tsx'
 import { type Browser, detectBrowser, detectOS, IN_APP, type InstallPrompt, onInstallPrompt, type OS } from '../lib/platform.ts'
+import { lang, tr, type Lang } from '../lib/i18n.ts'
 import { linkToken, loginLinkUrl } from '../lib/loginLink.ts'
 import './landing.css'
 
@@ -47,184 +48,220 @@ type GuideId =
   | 'android-other'
   | 'inapp'
 
-interface Guide {
-  title: string
-  steps: () => JSX.Element[]
+const TITLE: Record<GuideId, () => string> = {
+  'ios-safari': () => 'iPhone · iPad — Safari',
+  'ios-chrome': () => 'iPhone · iPad — Chrome',
+  'ios-firefox': () => 'iPhone · iPad — Firefox',
+  'ios-edge': () => 'iPhone · iPad — Edge',
+  'ios-other': () => tr('install.iosOther'),
+  'android-chrome': () => 'Android — Chrome',
+  'android-samsung': () => tr('install.samsung'),
+  'android-firefox': () => 'Android — Firefox',
+  'android-edge': () => 'Android — Edge',
+  'android-whale': () => tr('install.whale'),
+  'android-other': () => tr('install.androidOther'),
+  inapp: () => tr('install.inapp'),
 }
 
-const OPEN_APP = () => (
-  <>
-    홈 화면에 생긴 <b class="font-semibold text-cream">midify</b> 아이콘으로 열고 로그인해요.
-  </>
-)
+const B = (p: { children: JSX.Element }) => <b class="font-semibold text-cream">{p.children}</b>
+/** 작은 글씨 덧말 */
+const Note = (p: { children: JSX.Element }) => <span class="mt-1 block text-[13px] text-cream/45">{p.children}</span>
 
-const GUIDES: Record<GuideId, Guide> = {
-  'ios-safari': {
-    title: 'iPhone · iPad — Safari',
-    steps: () => [
-      <>
-        주소창 옆 <K icon={Ellipsis} /> 버튼을 누르고 <K icon={Share}>공유</K>를 눌러요.
-        <span class="mt-1 block text-[13px] text-cream/45">예전 iOS는 아래 가운데(아이패드는 위 오른쪽) <K icon={Share} /> 버튼이에요.</span>
-      </>,
-      <>
-        목록을 위로 밀어 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.
-      </>,
-      <>
-        <K>웹 앱으로 열기</K>가 켜져 있는지 보고, 오른쪽 위 <K>추가</K>를 눌러요.
-      </>,
-      OPEN_APP(),
+/**
+ * 언어별 순서. 문장 속에 화면의 버튼 그림이 섞여 있어 messages.ts가 아니라 여기에 통째로 둔다.
+ * 버튼 이름은 번역이 아니라 그 언어로 쓰는 폰·브라우저에 실제로 보이는 글자여야 한다
+ */
+const STEPS: Record<Lang, Record<GuideId, () => JSX.Element[]>> = {
+  ko: {
+    'ios-safari': () => [
+      <>주소창 옆 <K icon={Ellipsis} /> 버튼을 누르고 <K icon={Share}>공유</K>를 눌러요.<Note>예전 iOS는 아래 가운데(아이패드는 위 오른쪽) <K icon={Share} /> 버튼이에요.</Note></>,
+      <>목록을 위로 밀어 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.</>,
+      <><K>웹 앱으로 열기</K>가 켜져 있는지 보고, 오른쪽 위 <K>추가</K>를 눌러요.</>,
+      <>홈 화면에 생긴 <B>midify</B> 아이콘으로 열고 로그인해요.</>,
     ],
-  },
-  'ios-chrome': {
-    title: 'iPhone · iPad — Chrome',
-    steps: () => [
-      <>
-        주소창 오른쪽의 <K icon={Share} /> 공유 버튼을 눌러요.
-        <span class="mt-1 block text-[13px] text-cream/45">안 보이면 아래 <K icon={Ellipsis} /> → <K>공유</K>.</span>
-      </>,
-      <>
-        <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.
-        <span class="mt-1 block text-[13px] text-cream/45">목록에 없으면 맨 아래 <K>편집…</K>에서 꺼내 와요.</span>
-      </>,
-      <>
-        오른쪽 위 <K>추가</K>를 눌러요.
-      </>,
-      OPEN_APP(),
+    'ios-chrome': () => [
+      <>주소창 오른쪽의 <K icon={Share} /> 공유 버튼을 눌러요.<Note>안 보이면 아래 <K icon={Ellipsis} /> → <K>공유</K>.</Note></>,
+      <><K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.<Note>목록에 없으면 맨 아래 <K>편집…</K>에서 꺼내 와요.</Note></>,
+      <>오른쪽 위 <K>추가</K>를 눌러요.</>,
+      <>홈 화면에 생긴 <B>midify</B> 아이콘으로 열고 로그인해요.</>,
     ],
-  },
-  'ios-firefox': {
-    title: 'iPhone · iPad — Firefox',
-    steps: () => [
-      <>
-        아래 오른쪽 <K icon={Menu} /> 메뉴에서 <K icon={Share}>공유</K>를 눌러요.
-      </>,
-      <>
-        <K icon={SquarePlus}>홈 화면에 추가</K> → <K>추가</K>.
-      </>,
-      OPEN_APP(),
+    'ios-firefox': () => [
+      <>아래 오른쪽 <K icon={Menu} /> 메뉴에서 <K icon={Share}>공유</K>를 눌러요.</>,
+      <><K icon={SquarePlus}>홈 화면에 추가</K> → <K>추가</K>.</>,
+      <>홈 화면에 생긴 <B>midify</B> 아이콘으로 열고 로그인해요.</>,
     ],
-  },
-  'ios-edge': {
-    title: 'iPhone · iPad — Edge',
-    steps: () => [
-      <>
-        아래 <K icon={Menu} /> 메뉴에서 <K icon={Share}>공유</K>를 눌러요.
-      </>,
-      <>
-        <K icon={SquarePlus}>홈 화면에 추가</K> → <K>추가</K>.
-      </>,
-      OPEN_APP(),
+    'ios-edge': () => [
+      <>아래 <K icon={Menu} /> 메뉴에서 <K icon={Share}>공유</K>를 눌러요.</>,
+      <><K icon={SquarePlus}>홈 화면에 추가</K> → <K>추가</K>.</>,
+      <>홈 화면에 생긴 <B>midify</B> 아이콘으로 열고 로그인해요.</>,
     ],
-  },
-  'ios-other': {
-    title: 'iPhone · iPad — 다른 브라우저',
-    steps: () => [
-      <>
-        브라우저 메뉴에서 <K icon={Share}>공유</K>를 찾아 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.
-      </>,
-      <>
-        없으면 아래 <K icon={Copy}>주소 복사</K>를 눌러 <b class="font-semibold text-cream">Safari</b>에 붙여 넣고, Safari 안내대로 해요.
-      </>,
-      OPEN_APP(),
+    'ios-other': () => [
+      <>브라우저 메뉴에서 <K icon={Share}>공유</K>를 찾아 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.</>,
+      <>없으면 아래 <K icon={Copy}>주소 복사</K>를 눌러 <B>Safari</B>에 붙여 넣고, Safari 안내대로 해요.</>,
+      <>홈 화면에 생긴 <B>midify</B> 아이콘으로 열고 로그인해요.</>,
     ],
-  },
-  'android-chrome': {
-    title: 'Android — Chrome',
-    steps: () => [
-      <>
-        오른쪽 위 <K icon={EllipsisVertical} /> 메뉴를 눌러요.
-      </>,
-      <>
-        <K icon={Download}>앱 설치</K> 또는 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.
-      </>,
-      <>
-        <K>설치</K>를 눌러요.
-      </>,
-      <>
-        홈 화면(또는 앱 목록)의 <b class="font-semibold text-cream">midify</b>로 열고 로그인해요.
-      </>,
+    'android-chrome': () => [
+      <>오른쪽 위 <K icon={EllipsisVertical} /> 메뉴를 눌러요.</>,
+      <><K icon={Download}>앱 설치</K> 또는 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.</>,
+      <><K>설치</K>를 눌러요.</>,
+      <>홈 화면(또는 앱 목록)의 <B>midify</B>로 열고 로그인해요.</>,
     ],
-  },
-  'android-samsung': {
-    title: 'Android — 삼성 인터넷',
-    steps: () => [
-      <>
-        주소창에 <K icon={Download} /> 설치 아이콘이 보이면 눌러요. 끝!
-      </>,
-      <>
-        안 보이면 아래 오른쪽 <K icon={Menu} /> → <K icon={SquarePlus}>현재 페이지 추가</K> → <K>홈 화면</K>.
-      </>,
-      <>
-        홈 화면의 <b class="font-semibold text-cream">midify</b>로 열고 로그인해요.
-      </>,
+    'android-samsung': () => [
+      <>주소창에 <K icon={Download} /> 설치 아이콘이 보이면 눌러요. 끝!</>,
+      <>안 보이면 아래 오른쪽 <K icon={Menu} /> → <K icon={SquarePlus}>현재 페이지 추가</K> → <K>홈 화면</K>.</>,
+      <>홈 화면의 <B>midify</B>로 열고 로그인해요.</>,
     ],
-  },
-  'android-firefox': {
-    title: 'Android — Firefox',
-    steps: () => [
-      <>
-        <K icon={EllipsisVertical} /> 메뉴에서 <K icon={Download}>설치</K>(또는 <K>홈 화면에 추가</K>)를 눌러요.
-      </>,
-      <>
-        <K>추가</K>를 눌러요.
-      </>,
-      <>
-        홈 화면의 <b class="font-semibold text-cream">midify</b>로 열고 로그인해요.
-      </>,
+    'android-firefox': () => [
+      <><K icon={EllipsisVertical} /> 메뉴에서 <K icon={Download}>설치</K>(또는 <K>홈 화면에 추가</K>)를 눌러요.</>,
+      <><K>추가</K>를 눌러요.</>,
+      <>홈 화면의 <B>midify</B>로 열고 로그인해요.</>,
     ],
-  },
-  'android-edge': {
-    title: 'Android — Edge',
-    steps: () => [
-      <>
-        아래 <K icon={Menu} /> 메뉴에서 <K icon={SquarePlus}>휴대폰에 추가</K>를 눌러요.
-      </>,
-      <>
-        <K>설치</K>를 눌러요.
-      </>,
-      <>
-        홈 화면의 <b class="font-semibold text-cream">midify</b>로 열고 로그인해요.
-      </>,
+    'android-edge': () => [
+      <>아래 <K icon={Menu} /> 메뉴에서 <K icon={SquarePlus}>휴대폰에 추가</K>를 눌러요.</>,
+      <><K>설치</K>를 눌러요.</>,
+      <>홈 화면의 <B>midify</B>로 열고 로그인해요.</>,
     ],
-  },
-  'android-whale': {
-    title: 'Android — 웨일',
-    steps: () => [
-      <>
-        아래 <K icon={Ellipsis} /> 메뉴에서 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.
-      </>,
-      <>
-        <K>추가</K>를 눌러요.
-      </>,
-      <>
-        홈 화면의 <b class="font-semibold text-cream">midify</b>로 열고 로그인해요.
-      </>,
+    'android-whale': () => [
+      <>아래 <K icon={Ellipsis} /> 메뉴에서 <K icon={SquarePlus}>홈 화면에 추가</K>를 눌러요.</>,
+      <><K>추가</K>를 눌러요.</>,
+      <>홈 화면의 <B>midify</B>로 열고 로그인해요.</>,
     ],
-  },
-  'android-other': {
-    title: 'Android — 다른 브라우저',
-    steps: () => [
-      <>
-        브라우저 메뉴(<K icon={EllipsisVertical} /> 또는 <K icon={Menu} />)에서 <K icon={SquarePlus}>홈 화면에 추가</K>나 <K icon={Download}>앱 설치</K>를 찾아요.
-      </>,
-      <>
-        없으면 <K icon={Copy}>주소 복사</K>로 <b class="font-semibold text-cream">Chrome</b>에서 열어요.
-      </>,
-      <>
-        홈 화면의 <b class="font-semibold text-cream">midify</b>로 열고 로그인해요.
-      </>,
+    'android-other': () => [
+      <>브라우저 메뉴(<K icon={EllipsisVertical} /> 또는 <K icon={Menu} />)에서 <K icon={SquarePlus}>홈 화면에 추가</K>나 <K icon={Download}>앱 설치</K>를 찾아요.</>,
+      <>없으면 <K icon={Copy}>주소 복사</K>로 <B>Chrome</B>에서 열어요.</>,
+      <>홈 화면의 <B>midify</B>로 열고 로그인해요.</>,
     ],
-  },
-  inapp: {
-    title: '앱 안 브라우저',
-    steps: () => [
-      <>
-        여기(카카오톡·인스타그램 같은 앱 안 화면)에선 설치가 안 돼요. 아래 버튼으로 <b class="font-semibold text-cream">기본 브라우저</b>에서 열어요.
-        <span class="mt-1 block text-[13px] text-cream/45">
-          버튼이 안 되면 오른쪽 아래·위 <K icon={Ellipsis} /> 메뉴의 <K icon={ExternalLink}>다른 브라우저로 열기</K>를 눌러요.
-        </span>
-      </>,
+    inapp: () => [
+      <>여기(카카오톡·인스타그램 같은 앱 안 화면)에선 설치가 안 돼요. 아래 버튼으로 <B>기본 브라우저</B>에서 열어요.<Note>버튼이 안 되면 오른쪽 아래·위 <K icon={Ellipsis} /> 메뉴의 <K icon={ExternalLink}>다른 브라우저로 열기</K>를 눌러요.</Note></>,
       <>브라우저에서 다시 열리면 그 화면의 안내대로 홈 화면에 추가해요.</>,
+    ],
+  },
+  en: {
+    'ios-safari': () => [
+      <>Tap the <K icon={Ellipsis} /> button next to the address bar, then <K icon={Share}>Share</K>.<Note>On older iOS it's the <K icon={Share} /> button at the bottom center (top right on iPad).</Note></>,
+      <>Swipe the list up and tap <K icon={SquarePlus}>Add to Home Screen</K>.</>,
+      <>Check that <K>Open as Web App</K> is on, then tap <K>Add</K> at the top right.</>,
+      <>Open it from the new <B>midify</B> icon on your home screen and sign in.</>,
+    ],
+    'ios-chrome': () => [
+      <>Tap the <K icon={Share} /> share button at the right of the address bar.<Note>If you don't see it, tap <K icon={Ellipsis} /> at the bottom → <K>Share</K>.</Note></>,
+      <>Tap <K icon={SquarePlus}>Add to Home Screen</K>.<Note>If it isn't in the list, add it from <K>Edit Actions…</K> at the very bottom.</Note></>,
+      <>Tap <K>Add</K> at the top right.</>,
+      <>Open it from the new <B>midify</B> icon on your home screen and sign in.</>,
+    ],
+    'ios-firefox': () => [
+      <>Open the <K icon={Menu} /> menu at the bottom right and tap <K icon={Share}>Share</K>.</>,
+      <><K icon={SquarePlus}>Add to Home Screen</K> → <K>Add</K>.</>,
+      <>Open it from the new <B>midify</B> icon on your home screen and sign in.</>,
+    ],
+    'ios-edge': () => [
+      <>Open the <K icon={Menu} /> menu at the bottom and tap <K icon={Share}>Share</K>.</>,
+      <><K icon={SquarePlus}>Add to Home Screen</K> → <K>Add</K>.</>,
+      <>Open it from the new <B>midify</B> icon on your home screen and sign in.</>,
+    ],
+    'ios-other': () => [
+      <>Find <K icon={Share}>Share</K> in the browser menu and tap <K icon={SquarePlus}>Add to Home Screen</K>.</>,
+      <>If it isn't there, tap <K icon={Copy}>Copy address</K> below, paste it into <B>Safari</B> and follow the Safari steps.</>,
+      <>Open it from the new <B>midify</B> icon on your home screen and sign in.</>,
+    ],
+    'android-chrome': () => [
+      <>Tap the <K icon={EllipsisVertical} /> menu at the top right.</>,
+      <>Tap <K icon={Download}>Install app</K> or <K icon={SquarePlus}>Add to Home screen</K>.</>,
+      <>Tap <K>Install</K>.</>,
+      <>Open <B>midify</B> from your home screen (or app list) and sign in.</>,
+    ],
+    'android-samsung': () => [
+      <>If you see the <K icon={Download} /> install icon in the address bar, tap it. That's it!</>,
+      <>If not, tap <K icon={Menu} /> at the bottom right → <K icon={SquarePlus}>Add page to</K> → <K>Home screen</K>.</>,
+      <>Open <B>midify</B> from your home screen and sign in.</>,
+    ],
+    'android-firefox': () => [
+      <>In the <K icon={EllipsisVertical} /> menu, tap <K icon={Download}>Install</K> (or <K>Add to Home screen</K>).</>,
+      <>Tap <K>Add</K>.</>,
+      <>Open <B>midify</B> from your home screen and sign in.</>,
+    ],
+    'android-edge': () => [
+      <>In the <K icon={Menu} /> menu at the bottom, tap <K icon={SquarePlus}>Add to phone</K>.</>,
+      <>Tap <K>Install</K>.</>,
+      <>Open <B>midify</B> from your home screen and sign in.</>,
+    ],
+    'android-whale': () => [
+      <>In the <K icon={Ellipsis} /> menu at the bottom, tap <K icon={SquarePlus}>Add to Home screen</K>.</>,
+      <>Tap <K>Add</K>.</>,
+      <>Open <B>midify</B> from your home screen and sign in.</>,
+    ],
+    'android-other': () => [
+      <>In the browser menu (<K icon={EllipsisVertical} /> or <K icon={Menu} />), look for <K icon={SquarePlus}>Add to Home screen</K> or <K icon={Download}>Install app</K>.</>,
+      <>If it isn't there, use <K icon={Copy}>Copy address</K> and open it in <B>Chrome</B>.</>,
+      <>Open <B>midify</B> from your home screen and sign in.</>,
+    ],
+    inapp: () => [
+      <>You can't install from here (a page inside an app like KakaoTalk or Instagram). Use the button below to open it in your <B>default browser</B>.<Note>If the button doesn't work, open the <K icon={Ellipsis} /> menu in a corner of the screen and tap <K icon={ExternalLink}>Open in another browser</K>.</Note></>,
+      <>When it opens in the browser, follow the steps shown there to add it to your home screen.</>,
+    ],
+  },
+  ja: {
+    'ios-safari': () => [
+      <>アドレスバーの横の <K icon={Ellipsis} /> ボタンを押し、<K icon={Share}>共有</K> を押します。<Note>以前のiOSでは、下の中央 (iPadは右上) の <K icon={Share} /> ボタンです。</Note></>,
+      <>リストを上にスワイプして <K icon={SquarePlus}>ホーム画面に追加</K> を押します。</>,
+      <><K>Webアプリとして開く</K> がオンになっていることを確認し、右上の <K>追加</K> を押します。</>,
+      <>ホーム画面にできた <B>midify</B> アイコンから開いて、ログインします。</>,
+    ],
+    'ios-chrome': () => [
+      <>アドレスバーの右にある <K icon={Share} /> 共有ボタンを押します。<Note>見つからないときは、下の <K icon={Ellipsis} /> → <K>共有</K>。</Note></>,
+      <><K icon={SquarePlus}>ホーム画面に追加</K> を押します。<Note>リストにないときは、一番下の <K>アクションを編集…</K> から追加します。</Note></>,
+      <>右上の <K>追加</K> を押します。</>,
+      <>ホーム画面にできた <B>midify</B> アイコンから開いて、ログインします。</>,
+    ],
+    'ios-firefox': () => [
+      <>右下の <K icon={Menu} /> メニューで <K icon={Share}>共有</K> を押します。</>,
+      <><K icon={SquarePlus}>ホーム画面に追加</K> → <K>追加</K>。</>,
+      <>ホーム画面にできた <B>midify</B> アイコンから開いて、ログインします。</>,
+    ],
+    'ios-edge': () => [
+      <>下の <K icon={Menu} /> メニューで <K icon={Share}>共有</K> を押します。</>,
+      <><K icon={SquarePlus}>ホーム画面に追加</K> → <K>追加</K>。</>,
+      <>ホーム画面にできた <B>midify</B> アイコンから開いて、ログインします。</>,
+    ],
+    'ios-other': () => [
+      <>ブラウザのメニューで <K icon={Share}>共有</K> を探し、<K icon={SquarePlus}>ホーム画面に追加</K> を押します。</>,
+      <>ないときは、下の <K icon={Copy}>アドレスをコピー</K> を押して <B>Safari</B> に貼り付け、Safariの手順に従います。</>,
+      <>ホーム画面にできた <B>midify</B> アイコンから開いて、ログインします。</>,
+    ],
+    'android-chrome': () => [
+      <>右上の <K icon={EllipsisVertical} /> メニューを押します。</>,
+      <><K icon={Download}>アプリをインストール</K> または <K icon={SquarePlus}>ホーム画面に追加</K> を押します。</>,
+      <><K>インストール</K> を押します。</>,
+      <>ホーム画面 (またはアプリ一覧) の <B>midify</B> から開いて、ログインします。</>,
+    ],
+    'android-samsung': () => [
+      <>アドレスバーに <K icon={Download} /> インストールのアイコンが見えたら押します。これで完了です!</>,
+      <>見えないときは、右下の <K icon={Menu} /> → <K icon={SquarePlus}>ページを追加</K> → <K>ホーム画面</K>。</>,
+      <>ホーム画面の <B>midify</B> から開いて、ログインします。</>,
+    ],
+    'android-firefox': () => [
+      <><K icon={EllipsisVertical} /> メニューで <K icon={Download}>インストール</K> (または <K>ホーム画面に追加</K>) を押します。</>,
+      <><K>追加</K> を押します。</>,
+      <>ホーム画面の <B>midify</B> から開いて、ログインします。</>,
+    ],
+    'android-edge': () => [
+      <>下の <K icon={Menu} /> メニューで <K icon={SquarePlus}>スマートフォンに追加</K> を押します。</>,
+      <><K>インストール</K> を押します。</>,
+      <>ホーム画面の <B>midify</B> から開いて、ログインします。</>,
+    ],
+    'android-whale': () => [
+      <>下の <K icon={Ellipsis} /> メニューで <K icon={SquarePlus}>ホーム画面に追加</K> を押します。</>,
+      <><K>追加</K> を押します。</>,
+      <>ホーム画面の <B>midify</B> から開いて、ログインします。</>,
+    ],
+    'android-other': () => [
+      <>ブラウザのメニュー (<K icon={EllipsisVertical} /> または <K icon={Menu} />) で <K icon={SquarePlus}>ホーム画面に追加</K> か <K icon={Download}>アプリをインストール</K> を探します。</>,
+      <>ないときは、<K icon={Copy}>アドレスをコピー</K> で <B>Chrome</B> から開きます。</>,
+      <>ホーム画面の <B>midify</B> から開いて、ログインします。</>,
+    ],
+    inapp: () => [
+      <>ここ (カカオトークやInstagramなどのアプリ内の画面) ではインストールできません。下のボタンで <B>標準のブラウザ</B> から開いてください。<Note>ボタンが動かないときは、画面の右下か右上の <K icon={Ellipsis} /> メニューで <K icon={ExternalLink}>他のブラウザで開く</K> を押します。</Note></>,
+      <>ブラウザで開き直したら、その画面の手順に従ってホーム画面に追加します。</>,
     ],
   },
 }
@@ -335,13 +372,13 @@ function InstallPage() {
         </header>
 
         <Wordmark class="mt-[7vh] text-[88px] text-cream" />
-        <h1 class="mt-6 text-[24px] font-semibold tracking-[-0.02em]">홈 화면에 설치해서 써요</h1>
+        <h1 class="mt-6 text-[24px] font-semibold tracking-[-0.02em]">{tr('install.title')}</h1>
         <p class="mt-2 text-[14px] leading-relaxed text-cream/60">
-          폰에선 midify를 앱으로만 열어요. 30초면 돼요 — 화면을 꺼도 이어지는 재생, 잠금 화면 컨트롤, 꽉 찬 화면은 앱에서만 제대로 돼요.
+          {tr('install.body')}
         </p>
         <Show when={relogin}>
           <p class="mt-3 text-[14px] leading-relaxed text-[#d7ff3a]/85">
-            설치한 앱을 처음 열면 한 번만 로그인해 주세요. 링크와 같이 받은 아이디·비밀번호를 쓰면 돼요.
+            {tr('install.relogin')}
           </p>
         </Show>
 
@@ -350,28 +387,28 @@ function InstallPage() {
             <span class="grid size-8 shrink-0 place-items-center rounded-full bg-[#d7ff3a] text-[#09090b]">
               <Check class="size-4" />
             </span>
-            설치됐어요. 홈 화면(또는 앱 목록)의 midify로 열어 주세요.
+            {tr('install.done')}
           </div>
         </Show>
 
         <Show when={prompt() && !installed()}>
           <button class="go mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-full text-[16px] font-semibold" onClick={() => void install()}>
-            <Download class="size-5" /> 앱 설치
+            <Download class="size-5" /> {tr('install.button')}
           </button>
-          <p class="mt-2 text-center text-[12px] text-cream/40">버튼이 안 되면 아래 순서대로 해도 돼요.</p>
+          <p class="mt-2 text-center text-[12px] text-cream/40">{tr('install.buttonHint')}</p>
         </Show>
 
         <section class="glass mt-6 rounded-[26px] p-5" aria-labelledby="guide-title">
           <div class="flex items-baseline justify-between gap-3">
             <h2 id="guide-title" class="mono text-cream/60">
-              {GUIDES[guide()].title}
+              {TITLE[guide()]()}
             </h2>
             <Show when={guide() === detected}>
-              <span class="mono shrink-0 text-[#d7ff3a]/80">지금 브라우저</span>
+              <span class="mono shrink-0 text-[#d7ff3a]/80">{tr('install.thisBrowser')}</span>
             </Show>
           </div>
           <ol class="mt-4 flex flex-col gap-4">
-            <For each={GUIDES[guide()].steps()}>
+            <For each={STEPS[lang()][guide()]()}>
               {(step, i) => (
                 <li class="flex gap-3">
                   <span class="grid size-7 shrink-0 place-items-center rounded-full bg-[#d7ff3a] text-[13px] font-bold text-[#09090b]" aria-hidden="true">
@@ -384,7 +421,7 @@ function InstallPage() {
           </ol>
           <Show when={guide() === 'inapp' && ext}>
             <a href={ext!} class="go mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full text-[15px] font-semibold">
-              <ExternalLink class="size-[18px]" /> {browser === 'kakao' ? '다른 브라우저로 열기' : 'Chrome으로 열기'}
+              <ExternalLink class="size-[18px]" /> {browser === 'kakao' ? tr('install.openOther') : tr('install.openChrome')}
             </a>
           </Show>
         </section>
@@ -394,18 +431,18 @@ function InstallPage() {
             <Show when={copied()} fallback={<Copy class="size-4" />}>
               <Check class="size-4" />
             </Show>
-            {copied() ? '복사했어요' : '주소 복사'}
+            {copied() ? tr('common.copied') : tr('install.copy')}
           </button>
           <span class="mono truncate text-cream/40">{location.host}</span>
         </div>
 
         <details class="mt-8">
-          <summary class="mono cursor-pointer text-cream/55 select-none">다른 기기 · 브라우저 안내</summary>
+          <summary class="mono cursor-pointer text-cream/55 select-none">{tr('install.others')}</summary>
           <div class="mt-3 flex flex-wrap gap-2">
             <For each={others()}>
               {(g) => (
                 <button class="pill rounded-full px-3.5 py-2 text-[13px] text-cream/75" onClick={() => setGuide(g)}>
-                  {GUIDES[g].title}
+                  {TITLE[g]()}
                 </button>
               )}
             </For>
@@ -413,7 +450,7 @@ function InstallPage() {
         </details>
 
         <p class="mt-auto pt-10 text-[12px] leading-relaxed text-cream/40">
-          이미 설치했다면 홈 화면의 midify 아이콘으로 여세요. 아이폰은 브라우저와 앱의 로그인이 따로라, 앱에서 한 번 더 로그인해요.
+          {tr('install.footer')}
         </p>
       </main>
     </div>

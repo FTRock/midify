@@ -6,6 +6,7 @@
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import { createEffect, createSignal, on, onCleanup, onMount } from 'solid-js'
 import { fx, Reveal, scrollGlide } from '../lib/motion.ts'
+import { tr } from '../lib/i18n.ts'
 
 export function ScrollTop(p: { path: string }) {
   const [shown, setShown] = createSignal(false)
@@ -83,7 +84,7 @@ export function ScrollTop(p: { path: string }) {
           onClick={go}
           data-testid="scroll-top"
         >
-          <ArrowUp class="size-4" stroke-width={2.5} /> 맨 위로
+          <ArrowUp class="size-4" stroke-width={2.5} /> {tr('nav.toTop')}
         </button>
       </div>
     </Reveal>

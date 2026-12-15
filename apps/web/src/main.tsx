@@ -5,9 +5,12 @@
 import { dropLinkToken, linkToken, signInWithLink } from './lib/loginLink.ts'
 import { captureInstallPrompt, detectOS, devBrowserBypass, isMobile, isStandalone, sharesLoginWithInstalledApp } from './lib/platform.ts'
 import './styles.css'
+import { applyLang } from './lib/i18n.ts'
 
 // 크롬의 '앱 설치' 창은 일찍 올 수 있어서 바로 잡아 둔다 (설치 안내 화면이 쓴다)
 captureInstallPrompt()
+
+applyLang()
 
 // 안드로이드 표시: 늘 떠 있는 띠의 배경 흐림을 끄는 데 쓴다 (styles.css의 android: 변형)
 if (detectOS() === 'android') document.documentElement.dataset.os = 'android'

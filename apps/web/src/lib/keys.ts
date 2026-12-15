@@ -9,11 +9,12 @@ import { createPlaylist, toggleLike } from './library.ts'
 import { closeNow, nowOpening } from './nowSheet.ts'
 import { setPanel, panel, togglePanel, toast, undoLast } from './ui.ts'
 import { toggleMute } from './volume.ts'
+import { tr, type PlainKey } from './i18n.ts'
 
 export interface Shortcut {
   keys: string[]
-  label: string
-  group: '재생' | '이동' | '화면'
+  label: PlainKey
+  group: 'play' | 'go' | 'view'
 }
 
 const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
@@ -21,27 +22,27 @@ export const MOD = mac ? '⌘' : 'Ctrl'
 export const ALT = mac ? '⌥' : 'Alt'
 
 export const SHORTCUTS: Shortcut[] = [
-  { keys: ['Space'], label: '재생 / 일시정지', group: '재생' },
-  { keys: ['K'], label: '재생 / 일시정지', group: '재생' },
-  { keys: ['Shift', 'N'], label: '다음 곡', group: '재생' },
-  { keys: ['Shift', 'P'], label: '이전 곡', group: '재생' },
-  { keys: ['←', '→'], label: '5초 뒤로 / 앞으로', group: '재생' },
-  { keys: ['L'], label: '지금 곡 좋아요', group: '재생' },
-  { keys: ['M'], label: '음소거', group: '재생' },
-  { keys: [MOD, 'Z'], label: '되돌리기 (큐·플레이리스트에서 빼기, 비우기)', group: '재생' },
-  { keys: ['/'], label: '검색', group: '이동' },
-  { keys: [MOD, 'K'], label: '검색', group: '이동' },
-  { keys: [ALT, '1'], label: '홈', group: '이동' },
-  { keys: [ALT, '2'], label: '트렌딩', group: '이동' },
-  { keys: [ALT, '3'], label: '보관함', group: '이동' },
-  { keys: [ALT, '4'], label: '좋아요한 곡', group: '이동' },
-  { keys: [ALT, 'N'], label: '새 플레이리스트', group: '이동' },
-  { keys: [ALT, ','], label: '설정', group: '이동' },
-  { keys: ['F'], label: '크게 보기 열기 / 닫기', group: '화면' },
-  { keys: ['Q'], label: '재생 목록 패널', group: '화면' },
-  { keys: ['Y'], label: '가사 패널', group: '화면' },
-  { keys: ['Esc'], label: '닫기 (메뉴 · 창 · 패널)', group: '화면' },
-  { keys: ['?'], label: '단축키 보기', group: '화면' },
+  { keys: ['Space'], label: 'keys.toggle', group: 'play' },
+  { keys: ['K'], label: 'keys.toggle', group: 'play' },
+  { keys: ['Shift', 'N'], label: 'play.next', group: 'play' },
+  { keys: ['Shift', 'P'], label: 'play.prev', group: 'play' },
+  { keys: ['←', '→'], label: 'keys.seek', group: 'play' },
+  { keys: ['L'], label: 'keys.like', group: 'play' },
+  { keys: ['M'], label: 'play.mute', group: 'play' },
+  { keys: [MOD, 'Z'], label: 'keys.undo', group: 'play' },
+  { keys: ['/'], label: 'nav.search', group: 'go' },
+  { keys: [MOD, 'K'], label: 'nav.search', group: 'go' },
+  { keys: [ALT, '1'], label: 'nav.home', group: 'go' },
+  { keys: [ALT, '2'], label: 'nav.trending', group: 'go' },
+  { keys: [ALT, '3'], label: 'nav.library', group: 'go' },
+  { keys: [ALT, '4'], label: 'nav.liked', group: 'go' },
+  { keys: [ALT, 'N'], label: 'playlist.new', group: 'go' },
+  { keys: [ALT, ','], label: 'nav.settings', group: 'go' },
+  { keys: ['F'], label: 'keys.big', group: 'view' },
+  { keys: ['Q'], label: 'keys.queuePanel', group: 'view' },
+  { keys: ['Y'], label: 'keys.lyricsPanel', group: 'view' },
+  { keys: ['Esc'], label: 'keys.close', group: 'view' },
+  { keys: ['?'], label: 'keys.help', group: 'view' },
 ]
 
 export const [helpOpen, setHelpOpen] = createSignal(false)
@@ -180,7 +181,7 @@ export function installShortcuts(o: { go: Go; path: () => string; back: () => vo
         e.preventDefault()
         if (nowOpening()) return closeNow()
         if (o.path() === '/now') return o.back()
-        if (!player.item) return toast('재생 중인 곡이 없어요')
+        if (!player.item) return toast(tr('play.nothing'))
         return o.go('/now')
       case 'KeyM':
         e.preventDefault()

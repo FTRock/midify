@@ -9,13 +9,14 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Wordmark } from '../components/Brand.tsx'
 import { api } from '../lib/api.ts'
-import { fetchDesktopApp, fmtMB, WINDOWS_HOWTO, type DesktopApp } from '../lib/platform.ts'
+import { fetchDesktopApp, fmtMB, type DesktopApp } from '../lib/platform.ts'
 import './landing.css'
+import { byLang, serverMessage, tr } from '../lib/i18n.ts'
 
 const INTRO_KEY = 'midify.introSeen'
 /** 쓰고 싶은 사람은 메일로 계정을 요청한다 (가입 없음). 주소는 빌드할 때 VITE_CONTACT_EMAIL (deploy/mini.sh가 MIDIFY_CONTACT로 넘긴다). 없으면 관리자에게 받으라고만 */
 const CONTACT = (import.meta.env.VITE_CONTACT_EMAIL ?? '').trim()
-const CONTACT_HREF = `mailto:${CONTACT}?subject=${encodeURIComponent('midify 초대 요청')}`
+const contactHref = () => `mailto:${CONTACT}?subject=${encodeURIComponent(tr('login.subject'))}`
 /** 아래 흐르는 띠. 영어만: 한글은 Instrument Serif에 글자가 없어 다른 글꼴로 섞여 보인다 */
 const MOODS = ['late-night drive', '2 a.m.', 'on repeat', 'rainy window', 'after hours', 'morning commute', 'side A', 'listen together', 'slow dance', 'river walk', 'sunday afternoon']
 
@@ -30,6 +31,12 @@ function firstVisit() {
   } catch {}
   return true
 }
+
+const ContactLink = () => (
+  <a href={contactHref()} class="mail">
+    {CONTACT}
+  </a>
+)
 
 /** notice: 처음부터 보여 줄 말 (로그인 링크가 만료됐을 때 등, main.tsx) */
 function LoginPage(props: { notice?: string }) {
@@ -96,8 +103,8 @@ function LoginPage(props: { notice?: string }) {
     setError(null)
     const { error: err } = await api.auth.login.post({ username: username().trim(), password: password() }).catch(() => ({ error: { status: 0 } as never }))
     if (err) {
-      const e2 = err as { status?: number; value?: { message?: string } }
-      return fail(e2.status === 0 ? '서버에 연결할 수 없어요' : (e2.value?.message ?? '로그인하지 못했어요'))
+      const e2 = err as { status?: number; value?: unknown }
+      return fail(e2.status === 0 ? tr('login.noServer') : (serverMessage(e2.value) ?? tr('login.failed')))
     }
     // 라임 점에서 어둠이 번진 뒤 같은 주소로 다시 연다 → 이번엔 앱이 뜬다
     const r = dot?.getBoundingClientRect()
@@ -172,10 +179,10 @@ function LoginPage(props: { notice?: string }) {
               <span class="brand-dot" aria-hidden="true" />
             </h1>
             <p class="r-rise mt-7 text-[22px] font-semibold tracking-[-0.02em] md:mt-9 md:text-[28px]" style={{ '--d': '1.05s' }}>
-              우리끼리 듣는 음악.
+              {tr('login.tagline')}
             </p>
             <p class="r-rise mt-2 max-w-[22rem] text-[14px] leading-relaxed text-cream/55 md:text-[15px]" style={{ '--d': '1.15s' }}>
-              광고도, 남의 취향도 없이. 친구가 만들어 준 아이디로 들어오세요.
+              {tr('login.sub')}
             </p>
           </section>
 
@@ -194,7 +201,7 @@ function LoginPage(props: { notice?: string }) {
                 <span class="mono text-cream/40">ID · PW</span>
               </div>
               <label class="block">
-                <span class="mono text-cream/50">아이디</span>
+                <span class="mono text-cream/50">{tr('common.username')}</span>
                 <input
                   class="field"
                   name="username"
@@ -212,7 +219,7 @@ function LoginPage(props: { notice?: string }) {
                 />
               </label>
               <label class="mt-4 block">
-                <span class="mono text-cream/50">비밀번호</span>
+                <span class="mono text-cream/50">{tr('common.password')}</span>
                 <input
                   ref={passwordInput}
                   class="field"
@@ -233,18 +240,18 @@ function LoginPage(props: { notice?: string }) {
                 </p>
               </Show>
               <button class="go mt-6 flex h-12 w-full items-center justify-between rounded-full px-6 text-[15px] font-semibold" disabled={busy() || !username().trim() || !password()}>
-                {busy() ? '확인하는 중…' : '들어가기'}
+                {busy() ? tr('login.checking') : tr('login.enter')}
                 <span class="arrow text-lg" aria-hidden="true">
                   →
                 </span>
               </button>
               <p class="mt-4 text-[12.5px] leading-relaxed text-cream/50">
-                <Show when={CONTACT} fallback="계정은 이 서버의 관리자에게 받아 주세요.">
-                  쓰고 싶다면{' '}
-                  <a href={CONTACT_HREF} class="mail">
-                    {CONTACT}
-                  </a>
-                  으로 메일 주세요. 계정을 만들어 드려요.
+                <Show when={CONTACT} fallback={tr('login.askAdmin')}>
+                  {byLang({
+                    ko: () => <>쓰고 싶다면 <ContactLink />으로 메일 주세요. 계정을 만들어 드려요.</>,
+                    en: () => <>Want in? Email <ContactLink /> and we'll set up an account for you.</>,
+                    ja: () => <>使ってみたい方は <ContactLink /> までメールしてください。アカウントを作成します。</>,
+                  })}
                 </Show>
               </p>
             </form>
@@ -261,7 +268,7 @@ function LoginPage(props: { notice?: string }) {
                       <rect x="4" y="5" width="16" height="11" rx="1.5" />
                       <path d="M2 19h20" />
                     </svg>
-                    {m().os === 'mac' ? 'Mac 앱 받기' : 'Windows 앱 받기'}
+                    {m().os === 'mac' ? tr('login.getMac') : tr('login.getWindows')}
                     <span class="mono ml-auto !tracking-[0.08em] !normal-case opacity-60">
                       {m().version ? `v${m().version} · ` : ''}
                       {fmtMB(m().size)}
@@ -269,8 +276,8 @@ function LoginPage(props: { notice?: string }) {
                   </a>
                   <p class="px-1 text-[11.5px] leading-relaxed text-cream/40">
                     {m().os === 'mac'
-                      ? 'macOS 15 이상 · 받은 dmg를 열고 midify를 응용 프로그램 폴더로 끌어다 놓으세요. 처음 열 때 막히면 시스템 설정 › 개인정보 보호 및 보안에서 ‘그래도 열기’. 서버 주소는 들어가 있어요.'
-                      : WINDOWS_HOWTO}
+                      ? tr('login.macHowto')
+                      : tr('set.windowsHowto')}
                   </p>
                 </div>
               )}

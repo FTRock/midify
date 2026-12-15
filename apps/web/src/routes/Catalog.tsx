@@ -12,6 +12,7 @@ import { createQ } from '../lib/query.ts'
 import { playTracks } from '../lib/queue.ts'
 import { keepFlag, recallFlag } from '../lib/tabs.ts'
 import { CollectionHeader } from './Library.tsx'
+import { tr } from '../lib/i18n.ts'
 
 /** 발매 연도. API 클라이언트(Eden)가 날짜 문자열을 Date로 바꿔 주므로 둘 다 받는다 */
 const year = (d: unknown) => (d instanceof Date ? String(d.getFullYear()) : typeof d === 'string' ? d.slice(0, 4) : '')
@@ -41,25 +42,25 @@ export function ArtistPage(p: { id: number }) {
         <Show when={a()} fallback={<div class="px-4 pt-10 md:px-8"><TrackListSkeleton /></div>}>
           <CollectionHeader
             cover={<Artwork url={a()!.albums[0]?.artworkUrl ?? a()!.songs[0]?.artworkUrl} size={600} class="aspect-square w-full" rounded="rounded-full" />}
-            kind="아티스트"
+            kind={tr('nav.artist')}
             title={a()!.name}
-            sub={`인기곡 ${a()!.songs.length}곡${a()!.albums.length ? ` · 앨범 ${a()!.albums.length}장` : ''}`}
+            sub={tr('catalog.artistSub', a()!.songs.length, a()!.albums.length)}
             disabled={!a()!.songs.length}
             onPlay={() => void playTracks(ids())}
             onShuffle={() => void playTracks(ids(), undefined, { shuffle: true })}
           />
           <section class="px-2 md:px-6">
-            <h2 class="px-2 pt-2 pb-1 text-xl font-bold tracking-tight">인기곡</h2>
+            <h2 class="px-2 pt-2 pb-1 text-xl font-bold tracking-tight">{tr('catalog.topSongs')}</h2>
             <TrackList tracks={shown()} ranked onPlay={(i) => void playTracks(ids(), i)} />
             <Show when={a()!.songs.length > 10}>
               <button class="mt-2 ml-2 rounded-full px-3 py-1.5 text-sm text-dim hover:bg-white/[0.06] hover:text-fg" onClick={toggleAll} aria-expanded={all()}>
-                {all() ? '접기' : `${a()!.songs.length}곡 모두 보기`}
+                {all() ? tr('common.showLess') : tr('catalog.seeAllSongs', a()!.songs.length)}
               </button>
             </Show>
           </section>
           <Show when={a()!.albums.length}>
             <section class="mt-8 px-4 md:px-8">
-              <h2 class="pb-3 text-xl font-bold tracking-tight">앨범</h2>
+              <h2 class="pb-3 text-xl font-bold tracking-tight">{tr('catalog.albums')}</h2>
               <div class="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-4 gap-y-6">
                 <For each={a()!.albums}>
                   {(al) => (
@@ -67,7 +68,7 @@ export function ArtistPage(p: { id: number }) {
                       <Artwork url={al.artworkUrl} size={400} class="aspect-square w-full shadow-lg shadow-black/30 transition-transform group-hover:scale-[1.02]" rounded="rounded-xl" />
                       <div class="mt-2 truncate text-sm font-medium">{al.title}</div>
                       <div class="truncate text-[13px] text-dim">
-                        {[year(al.releaseDate), al.trackCount ? `${al.trackCount}곡` : ''].filter(Boolean).join(' · ')}
+                        {[year(al.releaseDate), al.trackCount ? tr('count.songs', al.trackCount) : ''].filter(Boolean).join(' · ')}
                       </div>
                     </RouteLink>
                   )}
@@ -96,7 +97,7 @@ export function AlbumPage(p: { id: number }) {
         <Show when={al()} fallback={<div class="px-4 pt-10 md:px-8"><TrackListSkeleton /></div>}>
           <CollectionHeader
             cover={<Artwork url={al()!.artworkUrl} size={600} class="aspect-square w-full" rounded="rounded-xl" />}
-            kind="앨범"
+            kind={tr('nav.album')}
             title={al()!.title}
             sub={
               <>
@@ -105,7 +106,7 @@ export function AlbumPage(p: { id: number }) {
                     {al()!.artist}
                   </RouteLink>
                 </Show>
-                {[year(al()!.releaseDate), `${al()!.tracks.length}곡`, al()!.tracks.length ? fmtTotal(total()) : ''].filter(Boolean).map((x) => ` · ${x}`).join('')}
+                {[year(al()!.releaseDate), tr('count.songs', al()!.tracks.length), al()!.tracks.length ? fmtTotal(total()) : ''].filter(Boolean).map((x) => ` · ${x}`).join('')}
               </>
             }
             disabled={!al()!.tracks.length}

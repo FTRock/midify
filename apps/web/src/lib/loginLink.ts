@@ -2,8 +2,9 @@
  * 관리자가 보내는 로그인 링크: `주소/#login=토큰` (1회용·7일, 서버 POST /api/auth/link).
  * 토큰을 # 뒤에 두는 건 서버와 채팅 앱의 링크 미리보기에 가지 않게 하려고 (미리보기가 먼저 써 버리지 않게).
  * 안드로이드 앱 안 브라우저 → 크롬으로 넘길 땐 intent 주소가 # 자리를 쓰므로 `?login=` 으로도 받는다.
- * main.tsx가 앱을 불러오기 전에 쓰므로 의존성 없이.
+ * main.tsx가 앱을 불러오기 전에 쓰므로 화면 문구(i18n.ts) 말고는 의존성 없이.
  */
+import { serverMessage, tr } from './i18n.ts'
 const TOKEN = /^[A-Za-z0-9_-]{20,100}$/
 
 export const loginLinkUrl = (origin: string, token: string) => `${origin}/#login=${token}`
@@ -35,8 +36,8 @@ export async function signInWithLink(token: string): Promise<{ ok: true } | { ok
     })
     if (r.ok) return { ok: true }
     const data = (await r.json().catch(() => null)) as { message?: string } | null
-    return { ok: false, message: data?.message ?? '로그인 링크를 쓰지 못했어요' }
+    return { ok: false, message: serverMessage(data) ?? tr('login.linkFailed') }
   } catch {
-    return { ok: false, message: '서버에 연결하지 못했어요' }
+    return { ok: false, message: tr('common.noServer') }
   }
 }

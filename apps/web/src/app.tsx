@@ -34,10 +34,11 @@ import { SearchPage } from './routes/Search.tsx'
 import { QueuePage, SettingsPage } from './routes/Settings.tsx'
 import { TrendingPage } from './routes/Trending.tsx'
 import './styles.css'
+import { tr } from './lib/i18n.ts'
 
 const PANEL_TABS = [
-  { id: 'queue', label: '재생 목록', key: 'Q', icon: ListMusic },
-  { id: 'lyrics', label: '가사', key: 'Y', icon: MicVocal },
+  { id: 'queue', get label() { return tr('nav.queue') }, key: 'Q', icon: ListMusic },
+  { id: 'lyrics', get label() { return tr('nav.lyrics') }, key: 'Y', icon: MicVocal },
 ] as const
 
 /**
@@ -62,11 +63,11 @@ function SidePanel(p: { inert?: boolean }) {
       {(pv) => (
         <aside
           class="hidden w-[340px] shrink-0 flex-col border-l border-line bg-panel/60 lg:flex xl:w-[380px]"
-          aria-label={pv() === 'queue' ? '재생 목록' : '가사'}
+          aria-label={pv() === 'queue' ? tr('nav.queue') : tr('nav.lyrics')}
           inert={p.inert || undefined}
         >
           <div class="flex items-center justify-between px-4 pt-4 pb-2">
-            <div class="flex gap-1" role="tablist" aria-label="오른쪽 패널">
+            <div class="flex gap-1" role="tablist" aria-label={tr('nav.rightPanel')}>
               <For each={PANEL_TABS}>
                 {(t, i) => (
                   <button
@@ -86,7 +87,7 @@ function SidePanel(p: { inert?: boolean }) {
                 )}
               </For>
             </div>
-            <button class="grid size-8 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => setPanel(null)} aria-label="패널 닫기" title="닫기 (Esc)">
+            <button class="grid size-8 place-items-center rounded-full text-dim hover:bg-white/10 hover:text-fg" onClick={() => setPanel(null)} aria-label={tr('nav.closePanel')} title={tr('nav.closeEsc')}>
               <X class="size-4" />
             </button>
           </div>
@@ -122,10 +123,10 @@ function Root() {
   createEffect(() => {
     if (inTransit()) return // 다른 가지로 가는 중간 칸은 안내하지 않는다
     const t = titleOf(path())
-    document.title = t === '홈' ? 'midify' : `${t} · midify`
+    document.title = path() === '/' ? 'midify' : `${t} · midify`
     // 첫 화면은 읽어 주지 않는다 (페이지 제목이 이미 읽힘)
     if (first) first = false
-    else announce(`${t} 화면`)
+    else announce(tr('nav.screen', t))
   })
   // 화면이 바뀌면 본문이 살짝 또렷해지게. 크게 보기는 스스로 올라오므로 빼고, 거기서 돌아올 땐 한다
   createEffect(on(path, (to) => to !== '/now' && !inTransit() && pageIn(document.getElementById('main')), { defer: true }))
@@ -139,7 +140,7 @@ function Root() {
           document.getElementById('main')?.focus()
         }}
       >
-        본문으로 건너뛰기
+        {tr('nav.skip')}
       </a>
       <div class="sr-only" aria-live="polite" aria-atomic="true">
         {announcement()}

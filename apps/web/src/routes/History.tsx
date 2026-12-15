@@ -11,6 +11,7 @@ import { dayLabel, fmtClock } from '../lib/format.ts'
 import { fetchHistory, type HistoryItem } from '../lib/history.ts'
 import { createQ } from '../lib/query.ts'
 import { playTracks } from '../lib/queue.ts'
+import { tr } from '../lib/i18n.ts'
 
 const PAGE = 50
 /** 큐 한 번에 넣을 수 있는 곡 수 (서버 ItunesIds maxItems) 안쪽으로 */
@@ -89,7 +90,7 @@ export function HistoryPage() {
 
   return (
     <div class="pb-10">
-      <PageTitle sub="30초 넘게 들은 곡이 마지막으로 들은 순서대로 남아요">재생 기록</PageTitle>
+      <PageTitle sub={tr('history.sub')}>{tr('nav.history')}</PageTitle>
       <Show when={!first.isError} fallback={<ErrorNote error={first.error} />}>
         <Show when={!first.isPending} fallback={<div class="px-2 md:px-6"><TrackListSkeleton /></div>}>
           <Show
@@ -97,8 +98,8 @@ export function HistoryPage() {
             fallback={
               <div class="flex flex-col items-center px-6 pt-12 text-center">
                 <Clock class="size-10 text-faint" stroke-width={1.5} />
-                <p class="mt-4 font-medium">아직 기록이 없어요</p>
-                <p class="mt-1 text-sm text-dim">곡을 30초 넘게 들으면 여기 쌓여요</p>
+                <p class="mt-4 font-medium">{tr('history.emptyTitle')}</p>
+                <p class="mt-1 text-sm text-dim">{tr('history.emptyBody')}</p>
               </div>
             }
           >
@@ -111,7 +112,7 @@ export function HistoryPage() {
                       tracks={g().items}
                       meta={(t) => {
                         const h = t as HistoryItem
-                        return `${fmtClock(h.playedAt)}${h.plays > 1 ? ` · ${h.plays}번` : ''}`
+                        return `${fmtClock(h.playedAt)}${h.plays > 1 ? ` · ${tr('history.plays', h.plays)}` : ''}`
                       }}
                       onPlay={(i) => play(g().start + i)}
                     />
