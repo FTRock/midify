@@ -114,8 +114,13 @@ export function HomePage() {
               <h2 class="text-xl font-bold tracking-tight">
                 {COUNTRIES[d()!.chart!.country]?.flag} {COUNTRIES[d()!.chart!.country]?.name ?? d()!.chart!.country} 인기 차트
               </h2>
-              <Link to="/trending" search={{ country: d()!.chart!.country }} class="shrink-0 text-sm font-medium text-dim hover:text-fg">
-                TOP 100
+              <Link
+                to="/trending"
+                search={{ country: d()!.chart!.country }}
+                class="shrink-0 text-sm font-medium text-dim hover:text-fg"
+                aria-label="인기 차트 모두 보기"
+              >
+                모두 보기
               </Link>
             </div>
             {/* 넓으면 두 단: 1~5위 왼쪽, 6~10위 오른쪽 */}

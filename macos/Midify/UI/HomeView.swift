@@ -76,7 +76,8 @@ struct HomeView: View {
                 HStack(alignment: .bottom) {
                     Text("\(c.flag) \(c.name) 인기 차트").font(.pd(20, .bold)).tracking(-0.3)
                     Spacer()
-                    LinkButton("TOP 100") { store.chartCountry = chart.country; store.go(.trending) }
+                    LinkButton("모두 보기") { store.chartCountry = chart.country; store.go(.trending) }
+                        .accessibilityLabel("인기 차트 모두 보기")
                 }
                 .padding(.horizontal, 8)
                 // 넓으면 두 단: 1~5위 왼쪽, 6~10위 오른쪽 (웹과 같은 순서)
