@@ -197,7 +197,7 @@ struct HistoryView: View {
     private func meta(_ t: Track) -> String? {
         guard let d = t.playedDate else { return nil }
         let n = t.plays ?? 0
-        return fmtClock(d) + (n > 1 ? " · \(n)번" : "")
+        return [fmtClock(d), n > 1 ? String(localized: "\(n)번") : nil].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func loadMore() async {

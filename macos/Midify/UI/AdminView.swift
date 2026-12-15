@@ -18,11 +18,11 @@ private struct IssuedAccount {
 
     /// 친구에게 보낼 글 (웹 계정 관리의 '복사해서 보내기'와 같은 내용)
     var message: String {
-        var lines = ["midify 계정"]
+        var lines = [String(localized: "midify 계정")]
         if let link {
-            lines += ["바로 로그인: \(link)", "(7일 안에 한 번만 쓸 수 있어요. 아이폰은 홈 화면에 추가한 앱에서 아래 아이디·비밀번호로 로그인해요)", ""]
+            lines += [String(localized: "바로 로그인: \(link)"), String(localized: "(7일 안에 한 번만 쓸 수 있어요. 아이폰은 홈 화면에 추가한 앱에서 아래 아이디·비밀번호로 로그인해요)"), ""]
         }
-        lines += ["주소: \(Settings.serverURL.absoluteString)", "아이디: \(username)", "비밀번호: \(password)"]
+        lines += [String(localized: "주소: \(Settings.serverURL.absoluteString)"), String(localized: "아이디: \(username)"), String(localized: "비밀번호: \(password)")]
         return lines.joined(separator: "\n")
     }
 }
@@ -139,7 +139,7 @@ struct AdminView: View {
                 Button("복사해서 보내기") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(i.message, forType: .string)
-                    store.toast("복사했어요")
+                    store.toast(String(localized: "복사했어요"))
                 }
                 .buttonStyle(SolidButton())
                 Text("이 창을 닫으면 다시 볼 수 없어요").font(.pd(12)).foregroundStyle(Theme.faint)
@@ -238,7 +238,7 @@ struct AdminView: View {
         .onAppear { draftFocused = true }
     }
 
-    private func badge(_ text: String, _ color: Color) -> some View {
+    private func badge(_ text: LocalizedStringKey, _ color: Color) -> some View {
         Text(text).font(.pd(11, .semibold)).foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Capsule().fill(color.opacity(0.14)))
@@ -246,14 +246,14 @@ struct AdminView: View {
 
     private func seen(_ u: AdminUser) -> String {
         guard let s = u.lastSeenAt, let d = ISO8601DateFormatter.withFraction.date(from: s) ?? ISO8601DateFormatter().date(from: s) else {
-            return "로그인된 기기 없음"
+            return String(localized: "로그인된 기기 없음")
         }
         let f = RelativeDateTimeFormatter()
-        f.locale = Locale(identifier: "ko_KR")
-        return "마지막 접속 \(f.localizedString(for: d, relativeTo: Date())) · 기기 \(u.devices)대"
+        f.locale = Language.current.locale
+        return String(localized: "마지막 접속 \(f.localizedString(for: d, relativeTo: Date())) · 기기 \(u.devices)대")
     }
 
-    private func input(_ placeholder: String, text: Binding<String>, width: CGFloat) -> some View {
+    private func input(_ placeholder: LocalizedStringKey, text: Binding<String>, width: CGFloat) -> some View {
         TextField("", text: text, prompt: Text(placeholder).foregroundStyle(Theme.faint))
             .textFieldStyle(.plain)
             .font(.pd(14))
@@ -311,7 +311,7 @@ struct AdminView: View {
         do {
             let renamed = try await APIClient.current.renameUser(u.id, username: draft)
             editingId = nil
-            store.toast("\(u.name)의 아이디를 바꿨어요: \(renamed.identity)")
+            store.toast(String(localized: "\(u.name)의 아이디를 바꿨어요: \(renamed.identity)"))
             // 방금 발급한 카드가 이 사람이면 새 아이디로 (복사해서 보낼 때 예전 아이디가 가지 않게)
             if let i = issued, i.username == u.identity {
                 issued = IssuedAccount(username: renamed.identity, password: i.password, isNew: i.isNew, loginToken: i.loginToken)
@@ -325,9 +325,9 @@ struct AdminView: View {
 
     private func reset(_ u: AdminUser) async {
         let ok = await store.askConfirm(
-            "\(u.name)의 비밀번호를 새로 만들까요?",
-            message: "지금 로그인돼 있는 기기는 모두 로그아웃돼요. 새 비밀번호를 알려줘야 다시 들어올 수 있어요.",
-            confirm: "새로 만들기"
+            String(localized: "\(u.name)의 비밀번호를 새로 만들까요?"),
+            message: String(localized: "지금 로그인돼 있는 기기는 모두 로그아웃돼요. 새 비밀번호를 알려줘야 다시 들어올 수 있어요."),
+            confirm: String(localized: "새로 만들기")
         )
         guard ok else { return }
         do {
@@ -339,15 +339,15 @@ struct AdminView: View {
 
     private func remove(_ u: AdminUser) async {
         let ok = await store.askConfirm(
-            "\(u.name) 계정을 지울까요?",
-            message: "큐·플레이리스트·좋아요·재생 기록이 모두 지워지고 되돌릴 수 없어요.",
-            confirm: "삭제",
+            String(localized: "\(u.name) 계정을 지울까요?"),
+            message: String(localized: "큐·플레이리스트·좋아요·재생 기록이 모두 지워지고 되돌릴 수 없어요."),
+            confirm: String(localized: "삭제"),
             danger: true
         )
         guard ok else { return }
         do {
             try await APIClient.current.deleteUser(u.id)
-            store.toast("\(u.name) 계정을 지웠어요")
+            store.toast(String(localized: "\(u.name) 계정을 지웠어요"))
             if issued?.username == u.identity { issued = nil }
             await load()
         } catch { store.toastError(error) }

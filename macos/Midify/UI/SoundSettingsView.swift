@@ -29,7 +29,7 @@ struct SoundSettingsSection: View {
                     Text(s.crossfade > 0 ? "\(s.crossfade)초" : "끔")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .trailing)
+                        .frame(width: 40, alignment: .trailing)
                 }
             } label: {
                 Text("크로스페이드")

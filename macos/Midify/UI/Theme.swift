@@ -121,13 +121,11 @@ func fmtBytes(_ n: Int) -> String {
 
 func fmtTotal(_ sec: Double) -> String {
     let m = Int((sec / 60).rounded())
-    return m >= 60 ? "\(m / 60)시간 \(m % 60)분" : "\(m)분"
+    return m >= 60 ? String(localized: "\(m / 60)시간 \(m % 60)분") : String(localized: "\(m)분")
 }
 
 // 재생 기록의 날짜 글자 (웹 lib/format.ts의 fmtAgo · dayLabel · fmtClock과 같은 규칙). 시간대는 이 기기 기준.
-// 시스템 언어·24시간제 설정과 상관없이 같은 글자가 나오게 손으로 만든다
-
-private let WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"]
+// 화면 언어의 방식으로 적는다 (Language.locale: 기기의 지역·24시간제 설정과 상관없이 같은 글자)
 
 /// 그 날 0시까지 며칠 (오늘 0, 어제 1)
 private func daysAgo(_ d: Date, _ now: Date) -> Int {
@@ -135,67 +133,80 @@ private func daysAgo(_ d: Date, _ now: Date) -> Int {
     return cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day ?? 0
 }
 
-private func monthDay(_ d: Date, _ now: Date) -> (sameYear: Bool, text: String) {
-    let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
-    let md = "\(c.month ?? 0)월 \(c.day ?? 0)일"
-    return Calendar.current.component(.year, from: now) == c.year ? (true, md) : (false, "\(c.year ?? 0)년 \(md)")
+private let dateStyle = Date.FormatStyle(locale: Language.current.locale, calendar: Calendar(identifier: .gregorian))
+
+/// '11월 3일' · '2025년 11월 3일' (Nov 3 · Nov 3, 2025). weekday: 올해면 '11월 3일 (월)' (Mon, Nov 3)
+private func monthDay(_ d: Date, _ now: Date, weekday: Bool = false) -> String {
+    let style = dateStyle.month(.abbreviated).day()
+    guard Calendar.current.isDate(d, equalTo: now, toGranularity: .year) else { return d.formatted(style.year()) }
+    return d.formatted(weekday ? style.weekday(.abbreviated) : style)
 }
 
 /// 들은 때 짧게: '방금' · '12분 전' · '3시간 전' · '어제' · '4일 전' · '11월 3일' · '2025년 11월 3일'
 func fmtAgo(_ d: Date, now: Date = Date()) -> String {
     let min = Int((now.timeIntervalSince(d) / 60).rounded(.down))
-    if min < 1 { return "방금" }
-    if min < 60 { return "\(min)분 전" }
+    if min < 1 { return String(localized: "방금") }
+    if min < 60 { return String(localized: "\(min)분 전") }
     let days = daysAgo(d, now)
-    if days == 0 { return "\(min / 60)시간 전" }
-    if days == 1 { return "어제" }
-    if days < 7 { return "\(days)일 전" }
-    return monthDay(d, now).text
+    if days == 0 { return String(localized: "\(min / 60)시간 전") }
+    if days == 1 { return String(localized: "어제") }
+    if days < 7 { return String(localized: "\(days)일 전") }
+    return monthDay(d, now)
 }
 
 /// 재생 기록의 날짜 묶음 제목: '오늘' · '어제' · '수요일'(이번 주) · '11월 3일 (월)' · '2025년 11월 3일'
 func dayLabel(_ d: Date, now: Date = Date()) -> String {
     let days = daysAgo(d, now)
-    if days == 0 { return "오늘" }
-    if days == 1 { return "어제" }
-    let weekday = WEEKDAY[(Calendar.current.component(.weekday, from: d) - 1) % 7]
-    if days < 7 { return "\(weekday)요일" }
-    let md = monthDay(d, now)
-    return md.sameYear ? "\(md.text) (\(weekday))" : md.text
+    if days == 0 { return String(localized: "오늘") }
+    if days == 1 { return String(localized: "어제") }
+    if days < 7 { return d.formatted(dateStyle.weekday(.wide)) }
+    return monthDay(d, now, weekday: true)
 }
 
-/// '오후 3:07'
-func fmtClock(_ d: Date) -> String {
-    let c = Calendar.current.dateComponents([.hour, .minute], from: d)
-    let h = c.hour ?? 0
-    return "\(h < 12 ? "오전" : "오후") \(h % 12 == 0 ? 12 : h % 12):\(String(format: "%02d", c.minute ?? 0))"
-}
+/// '오후 3:07' (3:07 PM · 15:07)
+func fmtClock(_ d: Date) -> String { d.formatted(dateStyle.hour().minute()) }
 
 func greeting(_ d: Date = Date()) -> String {
     let h = Calendar.current.component(.hour, from: d)
-    if h < 5 { return "늦은 밤이에요" }
-    if h < 11 { return "좋은 아침이에요" }
-    if h < 17 { return "좋은 오후예요" }
-    if h < 22 { return "좋은 저녁이에요" }
-    return "편안한 밤 되세요"
+    if h < 5 { return String(localized: "늦은 밤이에요") }
+    if h < 11 { return String(localized: "좋은 아침이에요") }
+    if h < 17 { return String(localized: "좋은 오후예요") }
+    if h < 22 { return String(localized: "좋은 저녁이에요") }
+    return String(localized: "편안한 밤 되세요")
 }
 
 let COUNTRIES: [(code: String, name: String, flag: String)] = [
-    ("kr", "한국", "🇰🇷"), ("us", "미국", "🇺🇸"), ("jp", "일본", "🇯🇵"), ("gb", "영국", "🇬🇧"),
-    ("tw", "대만", "🇹🇼"), ("de", "독일", "🇩🇪"), ("fr", "프랑스", "🇫🇷"), ("br", "브라질", "🇧🇷"),
-    ("in", "인도", "🇮🇳"), ("au", "호주", "🇦🇺"), ("ca", "캐나다", "🇨🇦"), ("mx", "멕시코", "🇲🇽"),
+    ("kr", String(localized: "한국"), "🇰🇷"), ("us", String(localized: "미국"), "🇺🇸"), ("jp", String(localized: "일본"), "🇯🇵"), ("gb", String(localized: "영국"), "🇬🇧"),
+    ("tw", String(localized: "대만"), "🇹🇼"), ("de", String(localized: "독일"), "🇩🇪"), ("fr", String(localized: "프랑스"), "🇫🇷"), ("br", String(localized: "브라질"), "🇧🇷"),
+    ("in", String(localized: "인도"), "🇮🇳"), ("au", String(localized: "호주"), "🇦🇺"), ("ca", String(localized: "캐나다"), "🇨🇦"), ("mx", String(localized: "멕시코"), "🇲🇽"),
 ]
 
 func country(_ code: String) -> (name: String, flag: String) {
     COUNTRIES.first { $0.code == code }.map { ($0.name, $0.flag) } ?? (code, "")
 }
 
+/// '한국 인기 차트' (Top songs in South Korea). 영어에서 the가 붙는 나라는 따로
+func chartTitle(_ code: String) -> String {
+    switch code {
+    case "us": String(localized: "미국 인기 차트")
+    case "gb": String(localized: "영국 인기 차트")
+    default: String(localized: "\(country(code).name) 인기 차트")
+    }
+}
 
 let STATUS_LABEL: [String: String] = [
-    "pending": "대기 중", "matching": "음원 찾는 중", "downloading": "받는 중", "processing": "변환 중", "failed": "못 가져옴",
+    "pending": String(localized: "대기 중"), "matching": String(localized: "음원 찾는 중"), "downloading": String(localized: "받는 중"), "processing": String(localized: "변환 중"), "failed": String(localized: "못 가져옴"),
 ]
 
-let REASON: [String: String] = ["flow": "자주 이어 들음", "similar": "비슷한 분위기", "artist": "같은 아티스트", "chart": "인기"]
+/// 메뉴 막대처럼 좁은 자리의 말 (넓어지면 노치 있는 맥에서 항목이 통째로 숨는다: StatusItemController)
+let STATUS_SHORT = STATUS_LABEL.merging([
+    "matching": String(localized: "menubar.matching", defaultValue: "음원 찾는 중"),
+    "downloading": String(localized: "menubar.downloading", defaultValue: "받는 중"),
+    "processing": String(localized: "menubar.processing", defaultValue: "변환 중"),
+    "failed": String(localized: "menubar.failed", defaultValue: "못 가져옴"),
+]) { $1 }
+
+let REASON: [String: String] = ["flow": String(localized: "자주 이어 들음"), "similar": String(localized: "비슷한 분위기"), "artist": String(localized: "같은 아티스트"), "chart": String(localized: "인기")]
 
 /// 움직임 곡선 (웹 lib/motion.ts의 EASE와 같은 값): 나타날 때 · 자리를 옮길 때 · 사라질 때
 enum Motion {

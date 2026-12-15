@@ -227,7 +227,7 @@ struct SidePanel: View {
         .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
     }
 
-    private func tab(_ p: Panel, _ label: String, _ icon: String) -> some View {
+    private func tab(_ p: Panel, _ label: LocalizedStringKey, _ icon: String) -> some View {
         Button { store.panel = p } label: {
             Label(label, systemImage: icon)
                 .font(.pd(13, .medium))

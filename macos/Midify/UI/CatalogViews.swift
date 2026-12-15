@@ -47,7 +47,7 @@ struct ArtistView: View {
     @ViewBuilder private func content(_ a: ArtistPage) -> some View {
         let ids = a.songs.map(\.itunesId)
         CollectionHeader(kind: "아티스트", title: a.name,
-                         sub: "인기곡 \(a.songs.count)곡" + (a.albums.isEmpty ? "" : " · 앨범 \(a.albums.count)장"),
+                         sub: [String(localized: "인기곡 \(a.songs.count)곡"), a.albums.isEmpty ? nil : String(localized: "앨범 \(a.albums.count)장")].compactMap { $0 }.joined(separator: " · "),
                          disabled: a.songs.isEmpty, round: true,
                          onPlay: { Task { await store.playTracks(ids) } },
                          onShuffle: { Task { await store.playTracks(ids, shuffle: true) } }) {
@@ -71,10 +71,10 @@ struct ArtistView: View {
 
         if !a.albums.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("앨범").font(.pd(20, .bold)).tracking(-0.3)
+                Text(String(localized: "artist.albums", defaultValue: "앨범")).font(.pd(20, .bold)).tracking(-0.3)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 16, alignment: .top)], alignment: .leading, spacing: 24) {
                     ForEach(a.albums) { al in
-                        CoverTile(title: al.title, sub: [al.year, al.trackCount.map { "\($0)곡" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                        CoverTile(title: al.title, sub: [al.year, al.trackCount.map { String(localized: "\($0)곡") } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
                                   onOpen: { store.go(.album(al.collectionId)) }, onPlay: nil) {
                             Artwork(al.artworkUrl, size: 400, radius: 0)
                         }
@@ -117,7 +117,7 @@ struct AlbumView: View {
     @ViewBuilder private func content(_ al: AlbumPage) -> some View {
         let ids = al.tracks.map(\.itunesId)
         let total = al.tracks.reduce(0.0) { $0 + Double($1.durationMs ?? 0) / 1000 }
-        let facts = [al.year, "\(al.tracks.count)곡", al.tracks.isEmpty ? "" : fmtTotal(total)].filter { !$0.isEmpty }.joined(separator: " · ")
+        let facts = [al.year, String(localized: "\(al.tracks.count)곡"), al.tracks.isEmpty ? "" : fmtTotal(total)].filter { !$0.isEmpty }.joined(separator: " · ")
         CollectionHeader(kind: "앨범", title: al.title,
                          sub: al.artistId == nil ? ([al.artist, facts].joined(separator: " · ")) : facts,
                          disabled: al.tracks.isEmpty,

@@ -11,39 +11,39 @@ struct ShortcutHelp: View {
     }
 
     private let groups: [(String, [Item])] = [
-        ("재생", [
-            Item(keys: ["Space"], label: "재생 / 일시정지"),
-            Item(keys: ["⌘", "→"], label: "다음 곡"),
-            Item(keys: ["⌘", "←"], label: "이전 곡"),
-            Item(keys: ["→"], label: "5초 앞으로"),
-            Item(keys: ["←"], label: "5초 뒤로"),
-            Item(keys: ["⌘", "S"], label: "셔플 켜기 / 끄기"),
-            Item(keys: ["⌘", "R"], label: "반복 (끔 → 전체 → 한 곡)"),
-            Item(keys: ["⌘", "L"], label: "지금 곡 좋아요"),
-            Item(keys: ["⌘", "↑"], label: "음량 높이기"),
-            Item(keys: ["⌘", "↓"], label: "음량 낮추기"),
-            Item(keys: ["⇧", "⌘", "M"], label: "음소거"),
-            Item(keys: ["⌘", "Z"], label: "실행 취소 (큐·플레이리스트에서 빼기, 큐 비우기)"),
+        (String(localized: "menu.playback", defaultValue: "재생"), [
+            Item(keys: ["Space"], label: String(localized: "재생 / 일시정지")),
+            Item(keys: ["⌘", "→"], label: String(localized: "다음 곡")),
+            Item(keys: ["⌘", "←"], label: String(localized: "이전 곡")),
+            Item(keys: ["→"], label: String(localized: "5초 앞으로")),
+            Item(keys: ["←"], label: String(localized: "5초 뒤로")),
+            Item(keys: ["⌘", "S"], label: String(localized: "셔플 켜기 / 끄기")),
+            Item(keys: ["⌘", "R"], label: String(localized: "반복 (끔 → 전체 → 한 곡)")),
+            Item(keys: ["⌘", "L"], label: String(localized: "지금 곡 좋아요")),
+            Item(keys: ["⌘", "↑"], label: String(localized: "음량 높이기")),
+            Item(keys: ["⌘", "↓"], label: String(localized: "음량 낮추기")),
+            Item(keys: ["⇧", "⌘", "M"], label: String(localized: "음소거")),
+            Item(keys: ["⌘", "Z"], label: String(localized: "실행 취소 (큐·플레이리스트에서 빼기, 큐 비우기)")),
         ]),
-        ("이동", [
-            Item(keys: ["⌘", "F"], label: "검색"),
-            Item(keys: ["⌘", "1"], label: "홈"),
-            Item(keys: ["⌘", "2"], label: "트렌딩"),
-            Item(keys: ["⌘", "3"], label: "보관함"),
-            Item(keys: ["⌘", "4"], label: "좋아요한 곡"),
-            Item(keys: ["⌘", "["], label: "뒤로"),
-            Item(keys: ["⌘", "N"], label: "새 플레이리스트"),
-            Item(keys: ["⌘", ","], label: "설정"),
+        (String(localized: "이동"), [
+            Item(keys: ["⌘", "F"], label: String(localized: "검색")),
+            Item(keys: ["⌘", "1"], label: String(localized: "홈")),
+            Item(keys: ["⌘", "2"], label: String(localized: "트렌딩")),
+            Item(keys: ["⌘", "3"], label: String(localized: "보관함")),
+            Item(keys: ["⌘", "4"], label: String(localized: "좋아요한 곡")),
+            Item(keys: ["⌘", "["], label: String(localized: "뒤로")),
+            Item(keys: ["⌘", "N"], label: String(localized: "새 플레이리스트")),
+            Item(keys: ["⌘", ","], label: String(localized: "설정")),
         ]),
-        ("화면", [
-            Item(keys: ["⇧", "⌘", "F"], label: "크게 보기"),
-            Item(keys: ["⌥", "⌘", "Q"], label: "재생 목록 패널"),
-            Item(keys: ["⌥", "⌘", "L"], label: "가사 패널"),
-            Item(keys: ["Esc"], label: "닫기 (크게 보기 · 패널 · 확인 창)"),
-            Item(keys: ["Return"], label: "고른 곡 재생 (키보드 탐색 켰을 때)"),
-            Item(keys: ["⌘", "/"], label: "단축키 보기"),
-            Item(keys: ["⌘", "W"], label: "창 닫기 (메뉴바·노치에서 계속 재생)"),
-            Item(keys: ["⌘", "Q"], label: "종료 (창이 열려 있을 때)"),
+        (String(localized: "화면"), [
+            Item(keys: ["⇧", "⌘", "F"], label: String(localized: "크게 보기")),
+            Item(keys: ["⌥", "⌘", "Q"], label: String(localized: "재생 목록 패널")),
+            Item(keys: ["⌥", "⌘", "L"], label: String(localized: "가사 패널")),
+            Item(keys: ["Esc"], label: String(localized: "닫기 (크게 보기 · 패널 · 확인 창)")),
+            Item(keys: ["Return"], label: String(localized: "고른 곡 재생 (키보드 탐색 켰을 때)")),
+            Item(keys: ["⌘", "/"], label: String(localized: "단축키 보기")),
+            Item(keys: ["⌘", "W"], label: String(localized: "창 닫기 (메뉴바·노치에서 계속 재생)")),
+            Item(keys: ["⌘", "Q"], label: String(localized: "종료 (창이 열려 있을 때)")),
         ]),
     ]
 
@@ -100,7 +100,10 @@ struct ShortcutHelp: View {
 
     /// 보이스오버가 기호를 읽을 수 있게
     private func spoken(_ keys: [String]) -> String {
-        let names = ["⌘": "커맨드", "⌥": "옵션", "⇧": "시프트", "→": "오른쪽 화살표", "←": "왼쪽 화살표", "[": "왼쪽 대괄호", ",": "쉼표", "/": "슬래시"]
+        let names = [
+            "⌘": String(localized: "커맨드"), "⌥": String(localized: "옵션"), "⇧": String(localized: "시프트"), "→": String(localized: "오른쪽 화살표"),
+            "←": String(localized: "왼쪽 화살표"), "[": String(localized: "왼쪽 대괄호"), ",": String(localized: "쉼표"), "/": String(localized: "슬래시"),
+        ]
         return keys.map { names[$0] ?? $0 }.joined(separator: " ")
     }
 }

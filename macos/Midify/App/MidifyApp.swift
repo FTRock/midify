@@ -37,7 +37,7 @@ struct AppCommands: Commands {
     @Environment(\.openSettings) private var openSettings
 
     var body: some Commands {
-        CommandMenu("재생") {
+        CommandMenu(String(localized: "menu.playback", defaultValue: "재생")) {
             Button(store.engine.isPlaying ? "일시정지" : "재생") { store.engine.togglePlay() }
                 .keyboardShortcut(.space, modifiers: [])
             Button("다음 곡") { store.engine.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
@@ -54,7 +54,7 @@ struct AppCommands: Commands {
             Button(store.shuffleOn ? "셔플 끄기" : "셔플") { Task { await store.setShuffle(!store.shuffleOn) } }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(store.engine.latest?.items.isEmpty ?? true)
-            Button("반복: \(store.repeatMode.label)\(store.repeatMode == .off ? " 끔" : "") → \(store.repeatMode.next.label)") {
+            Button(store.repeatMode.menuTitle) {
                 Task { await store.setRepeat(store.repeatMode.next) }
             }
             .keyboardShortcut("r", modifiers: .command)
@@ -67,7 +67,7 @@ struct AppCommands: Commands {
             Button("가사") { store.panel = store.panel == .lyrics ? nil : .lyrics }.keyboardShortcut("l", modifiers: [.command, .option])
             Button("재생 목록") { store.panel = store.panel == .queue ? nil : .queue }.keyboardShortcut("q", modifiers: [.command, .option])
         }
-        CommandMenu("이동") {
+        CommandMenu(String(localized: "이동")) {
             Button("홈") { store.go(.home) }.keyboardShortcut("1", modifiers: .command)
             Button("검색") { store.go(.search) }.keyboardShortcut("f", modifiers: .command)
             Button("트렌딩") { store.go(.trending) }.keyboardShortcut("2", modifiers: .command)

@@ -54,7 +54,7 @@ struct SavedSection: View {
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("이 기기에 저장한 곡").font(.pd(20, .bold)).tracking(-0.3)
-                        Text("\(list.count)곡 · \(fmtTotal(total)) · \(fmtBytes(off.bytes))" + (off.syncing ? " · 받는 중" : ""))
+                        Text([String(localized: "\(list.count)곡"), fmtTotal(total), fmtBytes(off.bytes), off.syncing ? String(localized: "받는 중") : nil].compactMap { $0 }.joined(separator: " · "))
                             .font(.pd(13)).foregroundStyle(Theme.dim)
                     }
                     Spacer()

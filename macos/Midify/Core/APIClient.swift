@@ -125,8 +125,70 @@ extension Notification.Name {
 
 struct APIError: LocalizedError {
     let status: Int
+    /// 서버가 준 말 (한국어) 또는 앱이 만든 오류의 문구
     let message: String
-    var errorDescription: String? { message }
+    /// 서버가 준 오류 코드 (error). 아는 코드면 앱이 번역한 문구를 보여 주고, 모르면 message 그대로.
+    /// 한국어는 늘 message 그대로 (서버가 한국어로 준다. 기다릴 초처럼 더 자세할 때가 있다: 웹 lib/i18n.ts의 serverMessage와 같은 규칙)
+    var code: ServerError? = nil
+    var errorDescription: String? { Language.current == .ko ? message : code?.text ?? message }
+}
+
+/// 서버의 오류 코드 (apps/server/src/routes/*.ts의 error)
+enum ServerError: String, Sendable {
+    case badUsername = "bad_username"
+    case exists
+    case selfDelete = "self"
+    case lastAdmin = "last_admin"
+    case samePassword = "same_password"
+    case badPassword = "bad_password"
+    case badCredentials = "bad_credentials"
+    case badLink = "bad_link"
+    /// 같은 코드를 여러 곳이 다른 뜻으로 쓴다 → 주소로 가른다 (init(_:path:))
+    case noAccount, loginBlocked, busy
+    /// 코드 없이 짧은 영어만 오는 것 (init(plain:))
+    case gone, emptyPlaylist, notReady, adminOnly
+
+    init?(_ code: String?, path: String) {
+        switch code {
+        case "rate_limited": self = ["/api/auth/login", "/api/me/password"].contains(path) ? .loginBlocked : .busy
+        case "not_found":
+            guard path.hasPrefix("/api/admin/") else { return nil }
+            self = .noAccount
+        case let c?: self.init(rawValue: c)
+        case nil: return nil
+        }
+    }
+
+    /// 서버가 문장 없이 'not found'처럼 영어 낱말만 보낸 답 (웹 lib/i18n.ts의 SERVER_TEXT와 같은 표)
+    init?(plain body: String) {
+        switch body {
+        case "not found", "track not found", "bad index": self = .gone
+        case "empty playlist": self = .emptyPlaylist
+        case "not ready": self = .notReady
+        case "forbidden": self = .adminOnly
+        default: return nil
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .gone: String(localized: "이미 없어졌거나 찾을 수 없어요")
+        case .emptyPlaylist: String(localized: "플레이리스트가 비어 있어요")
+        case .notReady: String(localized: "아직 준비되지 않았어요")
+        case .adminOnly: String(localized: "관리자만 할 수 있어요")
+        case .badUsername: String(localized: "아이디는 영문 소문자·숫자·. _ - 로 2~32자")
+        case .exists: String(localized: "이미 있는 아이디예요")
+        case .selfDelete: String(localized: "내 계정은 지울 수 없어요")
+        case .lastAdmin: String(localized: "마지막 관리자는 지울 수 없어요")
+        case .samePassword: String(localized: "지금과 다른 비밀번호를 정해 주세요")
+        case .badPassword: String(localized: "지금 비밀번호가 맞지 않아요")
+        case .badCredentials: String(localized: "아이디나 비밀번호가 맞지 않아요")
+        case .badLink: String(localized: "로그인 링크가 만료됐거나 이미 쓰였어요. 받은 아이디·비밀번호로 들어와 주세요")
+        case .noAccount: String(localized: "없는 계정이에요")
+        case .loginBlocked: String(localized: "로그인 시도가 너무 많아요. 잠시 후 다시 해 주세요")
+        case .busy: String(localized: "지금 요청이 몰려 있어요. 잠시 후 다시 시도해 주세요")
+        }
+    }
 }
 
 /// 서버 API. 웹(apps/web/src/lib/api.ts)과 같은 엔드포인트를 쓴다.
@@ -198,7 +260,7 @@ struct APIClient: Sendable {
                 if Net.isNetworkError(error) { Net.report(ok: false) }
                 throw error
             }
-            guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: "응답 없음") }
+            guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: String(localized: "응답 없음")) }
             Net.report(ok: !Net.isGateway(http.statusCode))
             // 로그인·비밀번호 변경의 429는 '실패가 잦아 잠깐 막힘'이다: 기다렸다 다시 보내지 않고 서버 메시지를 그대로 보여준다
             let auth = ["/api/auth/login", "/api/me/password"].contains(r.url?.path ?? "")
@@ -213,14 +275,16 @@ struct APIClient: Sendable {
             }
             guard (200..<300).contains(http.statusCode) else {
                 let body = String(decoding: data.prefix(300), as: UTF8.self)
-                let msg = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.message ?? body
-                throw APIError(status: http.statusCode, message: http.statusCode == 429 && !auth ? "지금 요청이 몰려 있어요. 잠시 후 다시 시도해 주세요" : msg)
+                let err = try? JSONDecoder().decode(ErrorBody.self, from: data)
+                // 429는 코드가 없어도(서버 앞단이 준 것) 같은 말로
+                let code = ServerError(err?.error ?? (http.statusCode == 429 && !auth ? "rate_limited" : nil), path: r.url?.path ?? "") ?? ServerError(plain: body)
+                throw APIError(status: http.statusCode, message: err?.message ?? code?.text ?? body, code: code)
             }
             return try JSONDecoder().decode(T.self, from: data)
         }
     }
 
-    private struct ErrorBody: Decodable { let message: String? }
+    private struct ErrorBody: Decodable { let error: String?; let message: String? }
     private struct Ok: Decodable { let ok: Bool }
 
     private func get<T: Decodable>(_ path: String, _ query: [String: String] = [:], as t: T.Type = T.self) async throws -> T {
@@ -403,7 +467,7 @@ struct APIClient: Sendable {
     func bytes(_ path: String) async throws -> Data {
         let (data, resp) = try await URLSession.shared.data(for: try request(path))
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            throw APIError(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, message: "파일을 받지 못했어요")
+            throw APIError(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, message: String(localized: "파일을 받지 못했어요"))
         }
         return data
     }
@@ -430,11 +494,11 @@ struct APIClient: Sendable {
             if Net.isNetworkError(error) { Net.report(ok: false) }
             throw error
         }
-        guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: "응답 없음") }
+        guard let http = resp as? HTTPURLResponse else { throw APIError(status: 0, message: String(localized: "응답 없음")) }
         Net.report(ok: !Net.isGateway(http.statusCode))
         guard http.statusCode == 200, http.mimeType == "audio/mp4" else {
             try? FileManager.default.removeItem(at: tmp)
-            throw APIError(status: http.statusCode == 200 ? 415 : http.statusCode, message: "곡 파일을 받지 못했어요")
+            throw APIError(status: http.statusCode == 200 ? 415 : http.statusCode, message: String(localized: "곡 파일을 받지 못했어요"))
         }
         return (tmp, Int(http.value(forHTTPHeaderField: "x-midify-rev") ?? ""))
     }

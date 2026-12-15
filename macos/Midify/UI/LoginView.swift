@@ -178,15 +178,15 @@ struct LoginView: View {
             }
             .padding(.bottom, 18)
 
-            UnderlineField(label: "아이디", text: $username, secure: false, focused: focus == .username)
+            UnderlineField(label: String(localized: "아이디"), text: $username, secure: false, focused: focus == .username)
                 .focused($focus, equals: .username)
                 .onSubmit { focus = .password }
-                .accessibilityIdentifier("login-아이디")
-            UnderlineField(label: "비밀번호", text: $password, secure: true, focused: focus == .password)
+                .accessibilityIdentifier("login-username")
+            UnderlineField(label: String(localized: "비밀번호"), text: $password, secure: true, focused: focus == .password)
                 .focused($focus, equals: .password)
                 .onSubmit(submit)
                 .padding(.top, 16)
-                .accessibilityIdentifier("login-비밀번호")
+                .accessibilityIdentifier("login-password")
 
             if let error {
                 Text(error).font(.pd(13)).foregroundStyle(Color(hex: 0xFF9A7A))
@@ -268,7 +268,7 @@ struct LoginView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.05)))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focus == .server ? Brand.lime.opacity(0.8) : Brand.cream.opacity(0.15)))
                     .accessibilityLabel("서버 주소")
-                    .accessibilityIdentifier("login-서버 주소")
+                    .accessibilityIdentifier("login-server")
             }
         }
     }
@@ -283,19 +283,19 @@ struct LoginView: View {
         error = nil
         spin.boost(reduceMotion)
         Task {
-            let message = await store.login(server: server, username: username.trimmingCharacters(in: .whitespaces), password: password) {
+            let failure = await store.login(server: server, username: username.trimmingCharacters(in: .whitespaces), password: password) {
                 guard !reduceMotion else { return }
                 withAnimation(.timingCurve(0.7, 0, 0.2, 1, duration: 0.75)) { irisOpen = true }
                 try? await Task.sleep(for: .milliseconds(760))
             }
             busy = false
-            if let message {
-                error = message
+            if let failure {
+                error = failure.message
                 password = ""
-                if message.contains("서버") { editingServer = true }
+                if failure.server { editingServer = true }
                 focus = .password
                 if !reduceMotion { withAnimation(.linear(duration: 0.45)) { shakes += 1 } }
-                AccessibilityNotification.Announcement(message).post()
+                AccessibilityNotification.Announcement(failure.message).post()
             }
         }
     }
@@ -596,7 +596,11 @@ private struct GrainView: View {
 private struct Marquee: View {
     let paused: Bool
     @State private var width: CGFloat = 0
-    private static let moods = ["late-night drive", "새벽 두 시", "on repeat", "비 오는 창가", "after hours", "출근길", "side A", "같이 듣자", "slow dance", "한강 산책", "일요일 오후"]
+    /// 영어 말은 어느 언어에서나 그대로
+    private static let moods = [
+        "late-night drive", String(localized: "새벽 두 시"), "on repeat", String(localized: "비 오는 창가"), "after hours", String(localized: "출근길"),
+        "side A", String(localized: "같이 듣자"), "slow dance", String(localized: "한강 산책"), String(localized: "일요일 오후"),
+    ]
 
     var body: some View {
         VStack(spacing: 0) {

@@ -182,7 +182,8 @@ struct ShuffleButton: View {
     var big = false
     var body: some View {
         let on = store.shuffleOn
-        ModeButton(systemName: "shuffle", on: on, big: big, label: "셔플", help: on ? "셔플 끄기 (원래 순서로)" : "셔플") {
+        ModeButton(systemName: "shuffle", on: on, big: big, label: String(localized: "셔플"),
+                   help: on ? String(localized: "셔플 끄기 (원래 순서로)") : String(localized: "셔플")) {
             Task { await store.setShuffle(!on) }
         }
         .disabled(store.engine.latest?.items.isEmpty ?? true)
@@ -197,7 +198,7 @@ struct RepeatButton: View {
     var body: some View {
         let mode = store.repeatMode
         ModeButton(systemName: mode == .one ? "repeat.1" : "repeat", on: mode != .off, big: big, label: mode.label,
-                   help: "\(mode.label)\(mode == .off ? "" : " 중") (누르면 \(mode.next.label))") {
+                   help: mode.help) {
             Task { await store.setRepeat(mode.next) }
         }
         .accessibilityIdentifier("repeat-toggle")

@@ -302,7 +302,7 @@ struct StatusBadge: View {
         let failed = status == "failed"
         HStack(spacing: 3) {
             if !failed && status != "pending" { ProgressView().controlSize(.mini).tint(Theme.accent) }
-            Text(STATUS_LABEL[status] ?? status)
+            Text(STATUS_LABEL[status] ?? status).lineLimit(1).fixedSize() // 좁은 줄에선 옆의 아티스트가 줄어든다 (두 줄로 접히지 않게)
         }
         .font(.pd(11, .medium))
         .foregroundStyle(failed ? Theme.danger : Theme.accent)
@@ -319,7 +319,7 @@ struct IconButton: View {
     var tint: Color = Theme.dim
     var hoverTint: Color = Theme.fg
     var active = false
-    var help: String = ""
+    var help: LocalizedStringKey = ""
     let action: () -> Void
     @State private var hovering = false
     var body: some View {
@@ -387,8 +387,8 @@ struct ChipButton: View {
 }
 
 struct PageTitle<Right: View>: View {
-    let title: String
-    var sub: String? = nil
+    let title: LocalizedStringKey
+    var sub: LocalizedStringKey? = nil
     @ViewBuilder var right: Right
     var body: some View {
         HStack(alignment: .bottom, spacing: 12) {
@@ -404,7 +404,7 @@ struct PageTitle<Right: View>: View {
 }
 
 extension PageTitle where Right == EmptyView {
-    init(_ title: String, sub: String? = nil) {
+    init(_ title: LocalizedStringKey, sub: LocalizedStringKey? = nil) {
         self.title = title
         self.sub = sub
         right = EmptyView()
@@ -416,7 +416,7 @@ struct ErrorNote: View {
     var retry: (() -> Void)? = nil
     var body: some View {
         HStack(spacing: 8) {
-            Text(error?.localizedDescription ?? "불러오지 못했어요")
+            Text(error?.localizedDescription ?? String(localized: "불러오지 못했어요"))
             if let retry { Button("다시 시도", action: retry).buttonStyle(.link) }
         }
         .font(.pd(14))
@@ -441,7 +441,7 @@ struct Skeleton: View {
 }
 
 struct EmptyNote: View {
-    let text: String
+    let text: LocalizedStringKey
     var body: some View {
         Text(text).font(.pd(15)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity).padding(.top, 40)
     }
@@ -452,6 +452,8 @@ struct EmptyNote: View {
 /// 가로로 넘기는 선반
 /// 가로로 넘기는 선반 (홈). 머리 오른쪽 ‹ ›로 한 화면 가까이 넘긴다 (휠만 있는 마우스로는 가로로 못 넘긴다)
 struct Shelf<Content: View, Action: View>: View {
+    /// 넘겨 둔 자리를 기억하는 이름 (제목은 언어마다 다르다)
+    let id: String
     let title: String
     var sub: String? = nil
     @ViewBuilder var action: Action
@@ -488,8 +490,8 @@ struct Shelf<Content: View, Action: View>: View {
                 action
                 if geo.content > geo.view + 4 {
                     HStack(spacing: 4) {
-                        ShelfArrow(systemName: "chevron.left", label: "\(title) 앞으로 넘기기") { page(-1) }.disabled(geo.atStart)
-                        ShelfArrow(systemName: "chevron.right", label: "\(title) 뒤로 넘기기") { page(1) }.disabled(geo.atEnd)
+                        ShelfArrow(systemName: "chevron.left", label: String(localized: "\(title) 앞으로 넘기기")) { page(-1) }.disabled(geo.atStart)
+                        ShelfArrow(systemName: "chevron.right", label: String(localized: "\(title) 뒤로 넘기기")) { page(1) }.disabled(geo.atEnd)
                     }
                     .padding(.leading, 8)
                 }
@@ -504,18 +506,18 @@ struct Shelf<Content: View, Action: View>: View {
                 Geo(x: g.contentOffset.x + g.contentInsets.leading, view: g.containerSize.width, content: g.contentSize.width)
             } action: { _, now in
                 geo = now
-                if E2E.enabled && memory.visit == store.visitId { E2E.liveShelves[title] = now.x }
-                if restored.on && memory.visit == store.visitId { memory.shelves[title] = now.x }
+                if E2E.enabled && memory.visit == store.visitId { E2E.liveShelves[id] = now.x }
+                if restored.on && memory.visit == store.visitId { memory.shelves[id] = now.x }
             }
             .task {
-                if let x = memory.shelves[title], x > 1 {
+                if let x = memory.shelves[id], x > 1 {
                     let until = Date().addingTimeInterval(1)
                     while geo.content - geo.view < x - 1 && Date() < until { try? await Task.sleep(for: .milliseconds(16)) }
                     position.scrollTo(x: min(x, max(0, geo.content - geo.view)))
                     try? await Task.sleep(for: .milliseconds(80))
                 }
                 restored.on = true
-                if E2E.enabled { E2E.scrollShelf[title] = { x in position.scrollTo(x: x) } }
+                if E2E.enabled { E2E.scrollShelf[id] = { x in position.scrollTo(x: x) } }
             }
 
         }
@@ -557,7 +559,8 @@ private struct ShelfArrow: View {
 }
 
 extension Shelf where Action == EmptyView {
-    init(title: String, sub: String? = nil, @ViewBuilder content: () -> Content) {
+    init(id: String, title: String, sub: String? = nil, @ViewBuilder content: () -> Content) {
+        self.id = id
         self.title = title
         self.sub = sub
         action = EmptyView()
@@ -577,7 +580,7 @@ struct TrackCard: View {
         let active = store.engine.currentItem?.itunesId == track.itunesId
         // 오프라인이고 이 기기에 없는 곡: 흐리게, 눌러도 재생하지 않는다
         let off = store.unavailable(track.itunesId)
-        let play = off ? { store.toast("오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요") } : onPlay
+        let play = off ? { store.toast(String(localized: "오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요")) } : onPlay
         VStack(alignment: .leading, spacing: 0) {
             Artwork(track.artworkUrl, size: 400, radius: 12)
                 .frame(width: 164, height: 164)
@@ -662,8 +665,8 @@ struct BrandDot: View {
 /// 웹은 진짜 <button>·<a>라 저절로 되는 것. 포커스 테두리는 키보드로 왔을 때만 (웹 :focus-visible)
 struct Pressable: ViewModifier {
     let label: String
-    var value: String = ""
-    var hint: String = ""
+    var value: LocalizedStringKey = ""
+    var hint: LocalizedStringKey = ""
     var radius: CGFloat = 8
     var inset: CGFloat = 0
     let action: () -> Void
@@ -719,7 +722,7 @@ private struct TrackAccess: ViewModifier {
 }
 
 extension View {
-    func pressable(_ label: String, value: String = "", hint: String = "", radius: CGFloat = 8, inset: CGFloat = 0,
+    func pressable(_ label: String, value: LocalizedStringKey = "", hint: LocalizedStringKey = "", radius: CGFloat = 8, inset: CGFloat = 0,
                    action: @escaping () -> Void) -> some View {
         modifier(Pressable(label: label, value: value, hint: hint, radius: radius, inset: inset, action: action))
     }

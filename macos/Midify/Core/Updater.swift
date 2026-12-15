@@ -93,10 +93,10 @@ final class Updater {
         case server, badSignature, badDownload, badApp
         var errorDescription: String? {
             switch self {
-            case .server: "업데이트 정보를 받지 못했어요"
-            case .badSignature: "서명이 맞지 않는 업데이트라 설치하지 않았어요"
-            case .badDownload: "받은 파일이 손상됐어요. 잠시 후 다시 해 주세요"
-            case .badApp: "받은 앱을 확인하지 못했어요"
+            case .server: String(localized: "업데이트 정보를 받지 못했어요")
+            case .badSignature: String(localized: "서명이 맞지 않는 업데이트라 설치하지 않았어요")
+            case .badDownload: String(localized: "받은 파일이 손상됐어요. 잠시 후 다시 해 주세요")
+            case .badApp: String(localized: "받은 앱을 확인하지 못했어요")
             }
         }
     }
@@ -119,9 +119,9 @@ final class Updater {
                 phase = .upToDate
                 return
             }
-            let version = info.version ?? "새 버전"
+            let version = info.version ?? String(build)
             guard let update = info.update, let key = Self.publicKey else {
-                phase = .manual(version: version, reason: "dmg를 받아 응용 프로그램 폴더에 덮어 주세요")
+                phase = .manual(version: version, reason: String(localized: "dmg를 받아 응용 프로그램 폴더에 덮어 주세요"))
                 return
             }
             if let why = Self.cannotReplaceSelf {
@@ -245,12 +245,12 @@ final class Updater {
     static var cannotReplaceSelf: String? {
         let app = Bundle.main.bundleURL
         if app.path.contains("/AppTranslocation/") || app.path.hasPrefix("/Volumes/") {
-            return "midify를 응용 프로그램 폴더로 옮겨 열면 다음부터 저절로 업데이트돼요"
+            return String(localized: "midify를 응용 프로그램 폴더로 옮겨 열면 다음부터 저절로 업데이트돼요")
         }
         let parent = app.deletingLastPathComponent()
         if (try? parent.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
             || !FileManager.default.isWritableFile(atPath: parent.path) {
-            return "앱이 있는 폴더에 쓸 수 없어요. dmg를 받아 덮어 주세요"
+            return String(localized: "앱이 있는 폴더에 쓸 수 없어요. dmg를 받아 덮어 주세요")
         }
         return nil
     }
@@ -265,9 +265,18 @@ final class Updater {
         } catch {
             phase = Self.isPermission(error)
                 ? .manual(version: stagedVersion, reason: Self.blockedReason)
-                : .failed("설치하지 못했어요: \(error.localizedDescription)")
+                : .failed(String(localized: "설치하지 못했어요: \(error.localizedDescription)"))
             return
         }
+        relaunch()
+    }
+
+    /// 앱을 다시 켠다 (언어를 바꾼 뒤 등). 받아 둔 새 버전이 있으면 바꿔 끼우고
+    func restart() {
+        if case .ready = phase { installNow() } else { relaunch() }
+    }
+
+    private func relaunch() {
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.createsNewApplicationInstance = true // 아직 이 앱이 떠 있으므로
         // 개발·점검용 MIDIFY_* 환경(서버 주소 등)은 새 앱에도 그대로 (평소엔 없다)
@@ -278,7 +287,7 @@ final class Updater {
                     NSApp.terminate(nil)
                 } else {
                     // 바꿔 끼우기는 됐으니 다음에 열 때 새 버전이 뜬다
-                    self.phase = .failed("설치했지만 다시 열지 못했어요. midify를 껐다 켜 주세요")
+                    if case .installing = self.phase { self.phase = .failed(String(localized: "설치했지만 다시 열지 못했어요. midify를 껐다 켜 주세요")) }
                 }
             }
         }
@@ -297,7 +306,7 @@ final class Updater {
     }
 
     /// macOS '앱 관리' 보호가 막았을 때 (개발자 서명이 없는 앱이 스스로를 바꾸면 처음에 막힐 수 있다)
-    static let blockedReason = "macOS가 앱 바꾸기를 막았어요. 시스템 설정 › 개인정보 보호 및 보안 › 앱 관리에서 midify를 켜거나, dmg를 받아 덮어 주세요"
+    static let blockedReason = String(localized: "macOS가 앱 바꾸기를 막았어요. 시스템 설정 › 개인정보 보호 및 보안 › 앱 관리에서 midify를 켜거나, dmg를 받아 덮어 주세요")
 
     private static func isPermission(_ error: Error) -> Bool {
         let e = error as NSError
@@ -324,8 +333,8 @@ final class Updater {
     }
 
     private static func describe(_ error: Error) -> String {
-        if let e = error as? UpdateError { return e.errorDescription ?? "업데이트하지 못했어요" }
-        if error is URLError { return "서버에 닿지 못했어요" }
-        return "업데이트하지 못했어요"
+        if let e = error as? UpdateError { return e.errorDescription ?? String(localized: "업데이트하지 못했어요") }
+        if error is URLError { return String(localized: "서버에 닿지 못했어요") }
+        return String(localized: "업데이트하지 못했어요")
     }
 }

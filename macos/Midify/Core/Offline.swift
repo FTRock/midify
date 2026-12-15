@@ -302,6 +302,7 @@ final class OfflineStore {
     }
 
     struct Snap: Codable, Sendable {
+        /// 플레이리스트 이름. 좋아요는 "likes" (화면엔 언어마다 다른 이름을 따로 쓴다)
         var name: String
         var items: [Lite]
         var artwork: [String]
@@ -508,7 +509,7 @@ final class OfflineStore {
     /// tracks: 지금 보이는 목록 (있으면 바로 사본으로, 없으면 서버에서 받아서)
     func setLikes(_ on: Bool, tracks: [Track]? = nil) {
         index.likes = on
-        if on, let tracks { index.lists["likes"] = Snap(name: "좋아요한 곡", items: tracks.map(Lite.init), artwork: [], at: .now) }
+        if on, let tracks { index.lists["likes"] = Snap(name: "likes", items: tracks.map(Lite.init), artwork: [], at: .now) }
         save()
         kick(lists: on && tracks == nil)
     }
@@ -627,7 +628,7 @@ final class OfflineStore {
     private func refreshLists(_ u: Int) async {
         let api = APIClient.current
         if index.likes, let tracks = try? await api.likes(), uid == u {
-            index.lists["likes"] = Snap(name: "좋아요한 곡", items: tracks.map(Lite.init), artwork: [], at: .now)
+            index.lists["likes"] = Snap(name: "likes", items: tracks.map(Lite.init), artwork: [], at: .now)
         }
         for id in index.playlists {
             do {
@@ -707,7 +708,7 @@ final class OfflineStore {
             let full = (error as NSError).code == NSFileWriteOutOfSpaceError
                 || ((error as NSError).underlyingErrors.first as NSError?)?.code == Int(ENOSPC)
             if full {
-                onMessage?("저장 공간이 부족해서 오프라인 저장을 멈췄어요")
+                onMessage?(String(localized: "저장 공간이 부족해서 오프라인 저장을 멈췄어요"))
                 return false
             }
             index.failed[t.itunesId] = .now

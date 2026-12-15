@@ -37,7 +37,7 @@ final class PageMemory: @unchecked Sendable {
     let visit: UUID
     /// 세로 스크롤 (맨 위 = 0)
     var scrollY: CGFloat = 0
-    /// 가로 선반 스크롤 (선반 제목별)
+    /// 가로 선반 스크롤 (Shelf의 id별)
     var shelves: [String: CGFloat] = [:]
     /// 펼친 것들 (아티스트 '모두 보기' 등)
     var flags: Set<String> = []
@@ -202,7 +202,7 @@ final class AppStore {
             self?.playsRevision += 1
             self?.touch()
         }
-        updater.onReady = { [weak self] v in self?.toast("새 버전 v\(v)을 받아 뒀어요 · 앱을 끌 때 설치돼요") }
+        updater.onReady = { [weak self] v in self?.toast(String(localized: "새 버전 v\(v)을 받아 뒀어요 · 앱을 끌 때 설치돼요")) }
         // 오프라인 듣기: 저장한 파일·마지막 큐·재생 기록 우체통을 엔진에 잇는다
         let off = OfflineStore.shared
         engine.localFile = { off.file(for: $0.itunesId) }
@@ -341,7 +341,7 @@ final class AppStore {
     func undoable(_ text: String, name: String, _ undo: @escaping @MainActor () async -> Void) {
         if let prev = lastUndo?.toast { dismissToast(prev) }
         let entry = UndoEntry(undo)
-        entry.toast = toast(text, action: ToastAction(label: "되돌리기") { [weak self] in self?.runUndo(entry) }, seconds: 6)
+        entry.toast = toast(text, action: ToastAction(label: String(localized: "되돌리기")) { [weak self] in self?.runUndo(entry) }, seconds: 6)
         lastUndo = entry
         if let um = undoManager {
             um.registerUndo(withTarget: entry) { [weak self] e in
@@ -360,16 +360,17 @@ final class AppStore {
         if !fromManager { undoManager?.removeAllActions(withTarget: e) }
         Task { [weak self] in
             await e.run()
-            self?.announce("되돌렸어요")
+            self?.announce(String(localized: "되돌렸어요"))
         }
     }
 
-    func toastError(_ e: Error, prefix: String = "") {
+    /// line: 오류 문구를 넣은 한 문장 ("재생 못 함: …")
+    func toastError(_ e: Error, line: (String) -> String = { $0 }) {
         if e is CancellationError || (e as? URLError)?.code == .cancelled { return }
-        toast(prefix + e.localizedDescription, error: true)
+        toast(line(e.localizedDescription), error: true)
     }
 
-    func askText(_ title: String, initial: String = "", placeholder: String = "이름", confirm: String) async -> String? {
+    func askText(_ title: String, initial: String = "", placeholder: String = String(localized: "이름"), confirm: String) async -> String? {
         await withCheckedContinuation { c in
             prompt = Prompt(kind: .text(initial: initial, placeholder: placeholder), title: title, message: nil, confirm: confirm) { c.resume(returning: $0) }
         }
@@ -392,12 +393,18 @@ final class AppStore {
     /// 이 서버에 로그인 세션이 있음 (개발 쿠키로만 들어온 게 아니라)
     var hasSession: Bool { TokenStore.token(for: Settings.serverURL) != nil }
 
-    /// 성공하면 nil, 실패하면 보여줄 메시지
+    /// 로그인 실패: 보여줄 메시지와, 서버 주소 탓인지 (그러면 첫 화면이 주소 칸을 연다)
+    struct LoginFailure {
+        let message: String
+        var server = false
+    }
+
+    /// 성공하면 nil
     /// onSuccess: 로그인은 됐고 앱으로 넘어가기 직전 (첫 화면의 퇴장 연출)
-    func login(server: String, username: String, password: String, onSuccess: @MainActor () async -> Void = {}) async -> String? {
+    func login(server: String, username: String, password: String, onSuccess: @MainActor () async -> Void = {}) async -> LoginFailure? {
         let s = server.trimmingCharacters(in: .whitespaces)
         guard let url = URL(string: s), url.scheme == "http" || url.scheme == "https", url.host != nil else {
-            return "서버 주소를 확인해 주세요 (예: https://music.example.com)"
+            return LoginFailure(message: String(localized: "서버 주소를 확인해 주세요 (예: https://music.example.com)"), server: true)
         }
         do {
             let r = try await APIClient(base: url, devUser: nil, token: nil).login(username: username, password: password)
@@ -406,10 +413,8 @@ final class AppStore {
             await onSuccess()
             await restart()
             return nil
-        } catch let e as APIError {
-            return e.status == 0 ? "서버에 연결할 수 없어요" : e.message
         } catch {
-            return "서버에 연결할 수 없어요 (\(error.localizedDescription))"
+            return LoginFailure(message: Self.connectionMessage(error), server: (error as? APIError).map { $0.status == 0 } ?? true)
         }
     }
 
@@ -421,11 +426,13 @@ final class AppStore {
             TokenStore.save(token, for: Settings.serverURL)
             engine.reloadStream()
             return nil
-        } catch let e as APIError {
-            return e.status == 0 ? "서버에 연결할 수 없어요" : e.message
-        } catch {
-            return "서버에 연결할 수 없어요 (\(error.localizedDescription))"
-        }
+        } catch { return Self.connectionMessage(error) }
+    }
+
+    /// 서버가 답한 오류면 그 이유, 아니면 못 붙었다고
+    private static func connectionMessage(_ e: Error) -> String {
+        guard let api = e as? APIError else { return String(localized: "서버에 연결할 수 없어요 (\(e.localizedDescription))") }
+        return api.status == 0 ? String(localized: "서버에 연결할 수 없어요") : api.localizedDescription
     }
 
     func logout() async {
@@ -479,14 +486,14 @@ final class AppStore {
     /// 반복 모드: 화면·엔진에 바로 반영하고(낙관적) 서버에 저장 (기기 간 공유)
     func setRepeat(_ mode: RepeatMode) async {
         me?.settings.repeatMode = mode
-        toast(mode == .one ? "한 곡 반복" : mode == .all ? "전체 반복" : "반복 끔")
+        toast(mode.notice)
         await saveSettings(.init(repeatMode: mode))
     }
 
     /// 자동 재생 (끄면 큐·플레이리스트만 재생하고 멈춘다)
     func setAutoplay(_ on: Bool) async {
         me?.settings.autoplay = on
-        toast(on ? "자동 재생 켬: 큐가 끝나면 어울리는 곡을 이어서" : "자동 재생 끔: 큐(플레이리스트)만 재생")
+        toast(on ? String(localized: "자동 재생 켬: 큐가 끝나면 어울리는 곡을 이어서") : String(localized: "자동 재생 끔: 큐(플레이리스트)만 재생"))
         await saveSettings(.init(autoplay: on))
     }
 
@@ -540,7 +547,7 @@ final class AppStore {
         if liked { likedIds.remove(itunesId) } else { likedIds.insert(itunesId) }
         do {
             let ok = try await APIClient.current.setLike(itunesId, !liked)
-            if !ok { throw APIError(status: 404, message: "곡 정보를 찾지 못했어요") }
+            if !ok { throw APIError(status: 404, message: String(localized: "곡 정보를 찾지 못했어요")) }
             if OfflineStore.shared.likesPinned { OfflineStore.shared.kick(lists: true) } // 저장하는 좋아요 목록이 바뀜
             touch()
         } catch {
@@ -567,11 +574,11 @@ final class AppStore {
 
     @discardableResult
     func createPlaylist(itunesIds: [Int]? = nil, fromQueue: Bool = false) async -> PlaylistInfo? {
-        guard let name = await askText("새 플레이리스트", confirm: "만들기")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
+        guard let name = await askText(String(localized: "새 플레이리스트"), confirm: String(localized: "만들기"))?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
         do {
             let pl = try await APIClient.current.createPlaylist(name: name, itunesIds: itunesIds, fromQueue: fromQueue)
             await refreshLibrary()
-            toast("'\(pl.name)' 만들었어요\(pl.count > 0 ? " · \(pl.count)곡" : "")")
+            toast(pl.count > 0 ? String(localized: "'\(pl.name)' 만들었어요 · \(pl.count)곡") : String(localized: "'\(pl.name)' 만들었어요"))
             return pl
         } catch {
             toastError(error)
@@ -583,12 +590,12 @@ final class AppStore {
         do {
             let added = try await APIClient.current.addToPlaylist(pl.id, itunesIds: itunesIds)
             await refreshLibrary()
-            toast(added > 0 ? "'\(pl.name)'에 추가했어요" : "이미 '\(pl.name)'에 있어요")
+            toast(added > 0 ? String(localized: "'\(pl.name)'에 추가했어요") : String(localized: "이미 '\(pl.name)'에 있어요"))
         } catch { toastError(error) }
     }
 
     func renamePlaylist(id: Int, name current: String) async {
-        guard let name = await askText("이름 바꾸기", initial: current, confirm: "저장")?.trimmingCharacters(in: .whitespaces),
+        guard let name = await askText(String(localized: "이름 바꾸기"), initial: current, confirm: String(localized: "저장"))?.trimmingCharacters(in: .whitespaces),
               !name.isEmpty, name != current else { return }
         do {
             try await APIClient.current.renamePlaylist(id, name: name)
@@ -597,7 +604,8 @@ final class AppStore {
     }
 
     func deletePlaylist(id: Int, name: String) async -> Bool {
-        guard await askConfirm("'\(name)' 삭제", message: "플레이리스트만 지워지고 곡은 그대로 남아요.", confirm: "삭제", danger: true) else { return false }
+        guard await askConfirm(String(localized: "'\(name)' 삭제"), message: String(localized: "플레이리스트만 지워지고 곡은 그대로 남아요."),
+                               confirm: String(localized: "삭제"), danger: true) else { return false }
         do {
             try await APIClient.current.deletePlaylist(id)
             await refreshLibrary()
@@ -614,7 +622,7 @@ final class AppStore {
         do {
             try await APIClient.current.removeFromPlaylist(id, index: index)
             await refreshLibrary()
-            undoable("플레이리스트에서 뺌: \(gone.title)", name: "플레이리스트에서 빼기") { [weak self] in
+            undoable(String(localized: "플레이리스트에서 뺌: \(gone.title)"), name: String(localized: "플레이리스트에서 빼기")) { [weak self] in
                 do {
                     _ = try await APIClient.current.addToPlaylist(id, itunesIds: [gone.itunesId], at: index)
                     await self?.refreshLibrary()
@@ -641,13 +649,13 @@ final class AppStore {
 
     func openArtist(_ itunesId: Int) async {
         do {
-            if let id = try await links(itunesId).artistId { go(.artist(id)) } else { toast("아티스트 정보를 찾지 못했어요") }
+            if let id = try await links(itunesId).artistId { go(.artist(id)) } else { toast(String(localized: "아티스트 정보를 찾지 못했어요")) }
         } catch { toastError(error) }
     }
 
     func openAlbum(_ itunesId: Int) async {
         do {
-            if let id = try await links(itunesId).collectionId { go(.album(id)) } else { toast("앨범 정보를 찾지 못했어요") }
+            if let id = try await links(itunesId).collectionId { go(.album(id)) } else { toast(String(localized: "앨범 정보를 찾지 못했어요")) }
         } catch { toastError(error) }
     }
 
@@ -679,12 +687,12 @@ final class AppStore {
             let state = try await APIClient.current.addToQueue(itunesIds, mode: "replace", startAt: startAt, shuffle: shuffle)
             guard seq == startSeq else { return }
             engine.setQueue(state, play: true, startIndex: state.cursorIndex)
-        } catch { if seq == startSeq { toastError(error, prefix: "재생 못 함: ") } }
+        } catch { if seq == startSeq { toastError(error) { String(localized: "재생 못 함: \($0)") } } }
     }
 
     func playPlaylist(_ id: Int, startAt: Int? = nil, shuffle: Bool = false) async {
         if Net.shared.offline {
-            guard let d = OfflineStore.shared.playlistSnapshot(id) else { toast("오프라인이에요. 이 플레이리스트는 이 기기에 저장하지 않았어요"); return }
+            guard let d = OfflineStore.shared.playlistSnapshot(id) else { toast(String(localized: "오프라인이에요. 이 플레이리스트는 이 기기에 저장하지 않았어요")); return }
             return playOffline(d.tracks.map(\.itunesId), startAt: startAt, shuffle: shuffle)
         }
         let seq = beginStart(nil)
@@ -693,7 +701,7 @@ final class AppStore {
             let state = try await APIClient.current.playPlaylist(id, startAt: startAt, shuffle: shuffle)
             guard seq == startSeq else { return }
             engine.setQueue(state, play: true, startIndex: state.cursorIndex)
-        } catch { if seq == startSeq { toastError(error, prefix: "재생 못 함: ") } }
+        } catch { if seq == startSeq { toastError(error) { String(localized: "재생 못 함: \($0)") } } }
     }
 
     /// next: 지금 곡 바로 뒤에 / append: 큐 끝에. 넣었으면 true
@@ -707,8 +715,8 @@ final class AppStore {
             let after = mode == "next" && engine.currentIndex >= 0 ? engine.currentIndex : nil
             let state = try await APIClient.current.addToQueue(itunesIds, mode: mode, after: after)
             engine.setQueue(state)
-            let n = itunesIds.count > 1 ? "\(itunesIds.count)곡" : "1곡"
-            toast(mode == "next" ? "다음에 재생: \(n)" : "큐에 추가: \(n)")
+            let n = max(itunesIds.count, 1)
+            toast(mode == "next" ? String(localized: "다음에 재생: \(n)곡") : String(localized: "큐에 추가: \(n)곡"))
             return true
         } catch {
             toastError(error)
@@ -725,7 +733,7 @@ final class AppStore {
         let gone = (itunesId: it.itunesId, title: it.title) // 빼고 나면 그 자리엔 다음 곡이 온다
         do {
             engine.setQueue(try await APIClient.current.removeFromQueue(index: index, version: q.version))
-            undoable("큐에서 뺌: \(gone.title)", name: "큐에서 빼기") { [weak self] in await self?.insertAt(index, [gone.itunesId]) }
+            undoable(String(localized: "큐에서 뺌: \(gone.title)"), name: String(localized: "큐에서 빼기")) { [weak self] in await self?.insertAt(index, [gone.itunesId]) }
         } catch {
             await engine.refresh() // 그새 큐가 바뀜(409) → 새로 받기
         }
@@ -756,7 +764,7 @@ final class AppStore {
         } catch {
             // 그사이 큐가 바뀜(자동 재생·다른 기기) → 최신 큐로
             await engine.refresh()
-            toast("큐가 바뀌어서 다시 불러왔어요")
+            toast(String(localized: "큐가 바뀌어서 다시 불러왔어요"))
         }
     }
 
@@ -770,14 +778,14 @@ final class AppStore {
                     guard on, cur >= 0, cur + 1 < items.count else { return }
                     items[(cur + 1)...].shuffle()
                 }
-                toast(on ? "셔플 켬" : "셔플 끔")
+                toast(on ? String(localized: "셔플 켬") : String(localized: "셔플 끔"))
                 return
             }
             guard await handoff() else { return }
         }
         do {
             engine.setQueue(try await APIClient.current.setShuffle(on))
-            toast(on ? "셔플 켬" : "셔플 끔: 원래 순서로")
+            toast(on ? String(localized: "셔플 켬") : String(localized: "셔플 끔: 원래 순서로"))
         } catch { toastError(error) }
     }
 
@@ -799,7 +807,7 @@ final class AppStore {
         do {
             engine.setQueue(try await APIClient.current.clearQueue())
             guard !before.isEmpty || !after.isEmpty else { return }
-            undoable("큐를 비움: \(before.count + after.count)곡", name: "큐 비우기") { [weak self] in
+            undoable(String(localized: "큐를 비움: \(before.count + after.count)곡"), name: String(localized: "큐 비우기")) { [weak self] in
                 // 남은 건 지금 곡 하나: 뒤에 다음 곡들, 앞에 들은 곡들을 제자리로
                 await self?.insertAt(1, after)
                 await self?.insertAt(0, before)
@@ -813,10 +821,10 @@ final class AppStore {
     private func playOffline(_ itunesIds: [Int], startAt: Int?, shuffle: Bool) {
         let off = OfflineStore.shared
         var items = off.queueItems(itunesIds)
-        guard !items.isEmpty else { toast("오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요"); return }
+        guard !items.isEmpty else { toast(String(localized: "오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요")); return }
         var start = 0
         if let s = startAt, let id = itunesIds[safe: s] {
-            guard let i = items.firstIndex(where: { $0.itunesId == id }) else { toast("오프라인이에요. 이 곡은 이 기기에 저장하지 않았어요"); return }
+            guard let i = items.firstIndex(where: { $0.itunesId == id }) else { toast(String(localized: "오프라인이에요. 이 곡은 이 기기에 저장하지 않았어요")); return }
             start = i
         }
         if shuffle {
@@ -832,7 +840,7 @@ final class AppStore {
     private func enqueueOffline(_ itunesIds: [Int], mode: String) -> Bool {
         let add = OfflineStore.shared.queueItems(itunesIds)
         guard !add.isEmpty else {
-            toast("오프라인이에요. 이 기기에 저장한 곡만 넣을 수 있어요")
+            toast(String(localized: "오프라인이에요. 이 기기에 저장한 곡만 넣을 수 있어요"))
             return false
         }
         if engine.isLocal {
@@ -845,8 +853,11 @@ final class AppStore {
         } else {
             engine.playLocal(add, start: 0, play: false)
         }
-        let n = add.count > 1 ? "\(add.count)곡" : "1곡"
-        toast((mode == "next" ? "다음에 재생: " : "큐에 추가: ") + n + (add.count < itunesIds.count ? " (저장한 곡만)" : ""))
+        let n = add.count
+        let part = n < itunesIds.count // 저장 안 한 곡은 빠졌다
+        toast(mode == "next"
+            ? part ? String(localized: "다음에 재생: \(n)곡 (저장한 곡만)") : String(localized: "다음에 재생: \(n)곡")
+            : part ? String(localized: "큐에 추가: \(n)곡 (저장한 곡만)") : String(localized: "큐에 추가: \(n)곡"))
         return true
     }
 
@@ -869,26 +880,28 @@ final class AppStore {
     func setSaveLikes(_ on: Bool, tracks: [Track]?) async {
         if on, !(await confirmSaveSize(tracks?.count)) { return }
         OfflineStore.shared.setLikes(on, tracks: tracks)
-        toast(on ? "좋아요한 곡을 이 기기에 저장해요" : "좋아요한 곡 저장을 껐어요")
+        toast(on ? String(localized: "좋아요한 곡을 이 기기에 저장해요") : String(localized: "좋아요한 곡 저장을 껐어요"))
     }
 
     func setSavePlaylist(_ id: Int, _ on: Bool, detail: PlaylistDetail?) async {
         if on, !(await confirmSaveSize(detail?.count)) { return }
         OfflineStore.shared.setPlaylist(id, on, detail: detail)
-        toast(on ? "이 플레이리스트를 이 기기에 저장해요" : "이 플레이리스트 저장을 껐어요")
+        toast(on ? String(localized: "이 플레이리스트를 이 기기에 저장해요") : String(localized: "이 플레이리스트 저장을 껐어요"))
     }
 
     func toggleSaveTrack(_ t: Track) {
         let off = OfflineStore.shared
         let on = !off.singlePinned(t.itunesId)
         off.toggleSingle(t.itunesId)
-        toast(on ? "이 기기에 저장해요: \(t.title)" : "저장을 껐어요: \(t.title)")
+        toast(on ? String(localized: "이 기기에 저장해요: \(t.title)") : String(localized: "저장을 껐어요: \(t.title)"))
     }
 
     /// 곡이 많으면 한 번 묻는다 (한 곡 ≈ 4MB)
     private func confirmSaveSize(_ n: Int?) async -> Bool {
         guard let n, n > 200 else { return true }
-        return await askConfirm("\(n)곡을 이 기기에 저장할까요?", message: "약 \(n * 4 / 1000 > 0 ? "\(n * 4 / 1000)GB" : "\(n * 4)MB")를 써요. 설정에서 언제든 지울 수 있어요.", confirm: "저장")
+        let size = n * 4 / 1000 > 0 ? "\(n * 4 / 1000)GB" : "\(n * 4)MB"
+        return await askConfirm(String(localized: "\(n)곡을 이 기기에 저장할까요?"), message: String(localized: "약 \(size)를 써요. 설정에서 언제든 지울 수 있어요."),
+                                confirm: String(localized: "저장"))
     }
 
     /// 오프라인이고 이 기기에 없는 곡 (흐리게, 눌러도 재생하지 않는다)
@@ -898,7 +911,7 @@ final class AppStore {
         do {
             try await APIClient.current.retry(trackId)
             await engine.refresh()
-            toast("다시 가져오는 중")
+            toast(String(localized: "다시 가져오는 중"))
         } catch { toastError(error) }
     }
 }

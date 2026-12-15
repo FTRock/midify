@@ -6,7 +6,7 @@ struct PrepSteps: View {
     var compact = false
     var light = false
 
-    static let steps = ["찾는 중", "받는 중", "변환 중", "재생"]
+    static let steps = [String(localized: "찾는 중"), String(localized: "받는 중"), String(localized: "변환 중"), String(localized: "재생")]
 
     static func step(_ status: String?) -> Int {
         switch status {
@@ -36,7 +36,7 @@ struct PrepSteps: View {
                     }
                     .frame(width: compact ? 16 : 24, height: compact ? 16 : 24)
                     if !compact {
-                        Text(failed && i == cur ? "못 가져옴" : Self.steps[i])
+                        Text(failed && i == cur ? String(localized: "못 가져옴") : Self.steps[i])
                             .font(.pd(11, i == cur ? .semibold : .regular))
                             .foregroundStyle(i == cur ? (failed ? Theme.danger : (light ? .white : Theme.fg)) : (light ? .white.opacity(0.45) : Theme.faint))
                             .fixedSize()
@@ -52,7 +52,7 @@ struct PrepSteps: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("곡 준비: \(failed ? "실패" : Self.steps[cur])")
+        .accessibilityLabel("곡 준비: \(failed ? String(localized: "실패") : Self.steps[cur])")
     }
 }
 
@@ -114,7 +114,7 @@ struct NowPlayingCard: View {
             .onHover { hovering = $0 }
             .onTapGesture { store.showNow = true }
             .help("크게 보기")
-            .pressable("지금 재생 중: \(item.title), \(item.artist)", value: e.waiting ? "곡을 준비하는 중" : e.isPlaying ? "재생 중" : "일시정지됨",
+            .pressable(String(localized: "지금 재생 중: \(item.title), \(item.artist)"), value: e.waiting ? "곡을 준비하는 중" : e.isPlaying ? "재생 중" : "일시정지됨",
                        hint: "크게 보기", radius: 12) { store.showNow = true }
             .accessibilityIdentifier("sidebar-now-playing")
         }

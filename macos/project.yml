@@ -2,11 +2,13 @@
 name: Midify
 options:
   bundleIdPrefix: dev.midify
+  developmentLanguage: ko # 문구 원문 (Resources/Localizable.xcstrings의 sourceLanguage와 같아야 한다)
   deploymentTarget:
     macOS: "15.0"
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    SWIFT_EMIT_LOC_STRINGS: YES # 코드의 문구를 뽑아 문자열 카탈로그와 맞춘다 (빠진 번역은 Xcode의 카탈로그 화면에서 보인다)
     MARKETING_VERSION: "0.6.10"
     CURRENT_PROJECT_VERSION: "1"
 targets:
@@ -21,6 +23,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: midify
+        CFBundleDevelopmentRegion: en # 기기 언어가 아래 셋 중에 없으면 영어로 (원문 언어가 아니라 실행할 때의 기본값)
+        CFBundleLocalizations: [ko, en, ja]
         LSApplicationCategoryType: public.app-category.music
         ATSApplicationFontsPath: Fonts # Pretendard·Instrument Serif (웹과 같은 글꼴, 빌드 때 복사)
         MidifyDefaultServer: $(MIDIFY_DEFAULT_SERVER)
@@ -29,7 +33,7 @@ targets:
           NSAllowsLocalNetworking: true # 개발 중 http://127.0.0.1
         UTExportedTypeDeclarations: # 끌어서 순서 바꾸기의 끌기 내용 (앱 안에서만. UI/Reorder.swift)
           - UTTypeIdentifier: dev.midify.row
-            UTTypeDescription: midify 곡 자리
+            UTTypeDescription: midify track row
             UTTypeConformsTo: [public.data]
     settings:
       base:

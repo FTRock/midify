@@ -15,7 +15,7 @@ enum MenuBarMark {
             img.size = NSSize(width: img.size.width * k, height: 16)
         }
         img.isTemplate = true
-        img.accessibilityDescription = playing ? "midify 재생 중" : "midify"
+        img.accessibilityDescription = playing ? String(localized: "midify 재생 중") : "midify"
         cache[playing] = img
         return img
     }

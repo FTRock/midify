@@ -32,11 +32,11 @@ struct HomeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(store.me.map { "\($0.name)님," } ?? " ").font(.pd(14)).foregroundStyle(Theme.dim)
+            Text(store.me.map { String(localized: "\($0.name)님,") } ?? " ").font(.pd(14)).foregroundStyle(Theme.dim)
             Text(greeting()).font(.pd(36, .bold)).tracking(-0.5)
             let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: width > 900 ? 4 : 2)
             LazyVGrid(columns: cols, spacing: 8) {
-                QuickTile(title: "좋아요한 곡", onOpen: { store.go(.liked) }, onPlay: nil) {
+                QuickTile(title: String(localized: "좋아요한 곡"), onOpen: { store.go(.liked) }, onPlay: nil) {
                     ZStack {
                         Theme.likedGradient
                         Image(systemName: "heart.fill").font(.system(size: 18)).foregroundStyle(.white)
@@ -57,24 +57,23 @@ struct HomeView: View {
     @ViewBuilder private func content(_ d: Home) -> some View {
         let ids = { (l: [Track]) in l.map(\.itunesId) }
         if !d.recent.isEmpty {
-            Shelf(title: "최근 들은 곡") {
+            Shelf(id: "recent", title: String(localized: "최근 들은 곡")) {
                 ForEach(Array(d.recent.enumerated()), id: \.offset) { i, t in
                     TrackCard(track: t) { Task { await store.playTracks(ids(d.recent), startAt: i) } }
                 }
             }
         }
         if !d.recommendations.isEmpty {
-            Shelf(title: "추천", sub: "최근 들은 곡과 좋아요로 골랐어요") {
+            Shelf(id: "recommended", title: String(localized: "추천"), sub: String(localized: "최근 들은 곡과 좋아요로 골랐어요")) {
                 ForEach(Array(d.recommendations.enumerated()), id: \.offset) { _, t in
                     TrackCard(track: t, badge: t.reason.flatMap { REASON[$0] }) { Task { await store.playTracks([t.itunesId]) } }
                 }
             }
         }
         if let chart = d.chart, !chart.entries.isEmpty {
-            let c = country(chart.country)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .bottom) {
-                    Text("\(c.flag) \(c.name) 인기 차트").font(.pd(20, .bold)).tracking(-0.3)
+                    Text(verbatim: "\(country(chart.country).flag) \(chartTitle(chart.country))").font(.pd(20, .bold)).tracking(-0.3)
                     Spacer()
                     LinkButton("모두 보기") { store.chartCountry = chart.country; store.go(.trending) }
                         .accessibilityLabel("인기 차트 모두 보기")
@@ -148,11 +147,11 @@ private struct QuickTile<Icon: View>: View {
 
 /// '더 보기' 같은 글자 버튼
 struct LinkButton: View {
-    let label: String
+    let label: LocalizedStringKey
     var size: CGFloat = 14
     let action: () -> Void
     @State private var hovering = false
-    init(_ label: String, size: CGFloat = 14, action: @escaping () -> Void) {
+    init(_ label: LocalizedStringKey, size: CGFloat = 14, action: @escaping () -> Void) {
         self.label = label
         self.size = size
         self.action = action

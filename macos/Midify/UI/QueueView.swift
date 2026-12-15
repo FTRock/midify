@@ -28,13 +28,15 @@ struct QueueView: View {
                 modes
 
                 if store.engine.isLocal {
-                    Label("이 기기에 저장한 곡만으로 재생 중이에요" + (Net.shared.offline ? "" : " (큐를 고치면 서버 큐로 넘어가요)"), systemImage: "arrow.down.circle")
+                    Label(Net.shared.offline ? "이 기기에 저장한 곡만으로 재생 중이에요" : "이 기기에 저장한 곡만으로 재생 중이에요 (큐를 고치면 서버 큐로 넘어가요)",
+                          systemImage: "arrow.down.circle")
                         .font(.pd(12)).foregroundStyle(Theme.dim).padding(.horizontal, 8)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("다음 곡" + (upcoming.isEmpty ? "" : " · \(upcoming.count)곡 · \(fmtTotal(remaining))"))
+                        Text([String(localized: "queue.next", defaultValue: "다음 곡"), upcoming.isEmpty ? nil : String(localized: "\(upcoming.count)곡"),
+                              upcoming.isEmpty ? nil : fmtTotal(remaining)].compactMap { $0 }.joined(separator: " · "))
                             .font(.pd(12, .semibold)).foregroundStyle(Theme.faint)
                         Spacer()
                         if !upcoming.isEmpty { LinkButton("비우기") { Task { await store.clearUpcoming() } } }
@@ -61,7 +63,7 @@ struct QueueView: View {
         .accessibilityIdentifier("queue-view")
     }
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+    private func section<C: View>(_ title: LocalizedStringKey, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.pd(12, .semibold)).foregroundStyle(Theme.faint).padding(.horizontal, 8)
             content()
@@ -85,23 +87,17 @@ struct QueueView: View {
 
     /// 재생 방식: 셔플 · 반복 · 자동 재생(끄면 큐·플레이리스트만). 큐가 끝나면 어떻게 되는지 한 줄로 (웹 QueueView와 같은 자리)
     private var modes: some View {
-        let shuffle = store.shuffleOn
         let rep = store.repeatMode
         let auto = store.autoplayOn
-        let note = rep == .one ? "지금 곡을 계속 반복해요"
+        let note: LocalizedStringKey = rep == .one ? "지금 곡을 계속 반복해요"
             : rep == .all ? "큐가 끝나면 처음부터 다시 재생해요"
             : auto ? "큐가 끝나가면 어울리는 곡을 이어 붙여요"
             : "큐(플레이리스트)만 재생하고 끝나면 멈춰요"
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ModeChip(icon: "shuffle", label: "셔플", on: shuffle) { Task { await store.setShuffle(!shuffle) } }
-                    .accessibilityIdentifier("shuffle-chip")
-                ModeChip(icon: rep == .one ? "repeat.1" : "repeat", label: rep.label, on: rep != .off) { Task { await store.setRepeat(rep.next) } }
-                    .accessibilityIdentifier("repeat-chip")
-                // 반복 중엔 큐가 끝나지 않으니 자동 재생이 끼어들 자리가 없다 (서버도 반복 중엔 이어 붙이지 않는다)
-                ModeChip(icon: "sparkles", label: "자동 재생", on: auto && rep == .off, pressed: auto) { Task { await store.setAutoplay(!auto) } }
-                    .disabled(rep != .off)
-                    .accessibilityIdentifier("autoplay-toggle")
+            // 일본어('1曲リピート')는 한 줄에 다 안 들어간다 → 칩 안쪽 여백을 줄여서 (글자가 두 줄로 접히지 않게)
+            ViewThatFits(in: .horizontal) {
+                modeChips(pad: 12)
+                modeChips(pad: 8)
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("재생 방식")
@@ -109,6 +105,22 @@ struct QueueView: View {
                 .accessibilityAddTraits(.updatesFrequently)
         }
         .padding(.horizontal, 8)
+    }
+
+    private func modeChips(pad: CGFloat) -> some View {
+        let shuffle = store.shuffleOn
+        let rep = store.repeatMode
+        let auto = store.autoplayOn
+        return HStack(spacing: 8) {
+            ModeChip(icon: "shuffle", label: String(localized: "셔플"), on: shuffle, pad: pad) { Task { await store.setShuffle(!shuffle) } }
+                .accessibilityIdentifier("shuffle-chip")
+            ModeChip(icon: rep == .one ? "repeat.1" : "repeat", label: rep.label, on: rep != .off, pad: pad) { Task { await store.setRepeat(rep.next) } }
+                .accessibilityIdentifier("repeat-chip")
+            // 반복 중엔 큐가 끝나지 않으니 자동 재생이 끼어들 자리가 없다 (서버도 반복 중엔 이어 붙이지 않는다)
+            ModeChip(icon: "sparkles", label: String(localized: "자동 재생"), on: auto && rep == .off, pressed: auto, pad: pad) { Task { await store.setAutoplay(!auto) } }
+                .disabled(rep != .off)
+                .accessibilityIdentifier("autoplay-toggle")
+        }
     }
 }
 
@@ -119,6 +131,7 @@ private struct ModeChip: View {
     let on: Bool
     /// 보이스오버에 알릴 켜짐 상태 (자동 재생은 반복 중에 흐리게 보여도 설정은 켜져 있을 수 있다)
     var pressed: Bool?
+    let pad: CGFloat
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
@@ -126,10 +139,10 @@ private struct ModeChip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(label).font(.pd(13, .medium))
+                Text(label).font(.pd(13, .medium)).lineLimit(1)
             }
             .foregroundStyle(on ? Theme.accent : hovering && enabled ? Theme.fg : Theme.dim)
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, pad).padding(.vertical, 6)
             .background(Capsule().fill(on ? Theme.accent.opacity(0.15) : Color.white.opacity(0.06)))
             .contentShape(Capsule())
         }

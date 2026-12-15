@@ -3,7 +3,7 @@ import SwiftUI
 /// 화면별로 곡 메뉴에 덧붙이는 항목 (큐에서 빼기, 플레이리스트에서 빼기 등)
 struct MenuExtra: Identifiable {
     let id = UUID()
-    let label: String
+    let label: LocalizedStringKey
     let icon: String
     var danger = false
     let run: @MainActor () -> Void
@@ -125,7 +125,7 @@ struct TrackRow<Trailing: View>: View {
         let paused = !store.engine.isPlaying
         // 오프라인이고 이 기기에 없는 곡: 흐리게, 눌러도 재생하지 않는다 (메뉴는 연다: 저장 예약 등)
         let off = store.unavailable(track.itunesId)
-        let play = off ? { store.toast("오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요") } : onPlay
+        let play = off ? { store.toast(String(localized: "오프라인이에요. 이 기기에 저장한 곡만 들을 수 있어요")) } : onPlay
         HStack(spacing: 12) {
             if let rank {
                 Group {

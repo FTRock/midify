@@ -10,7 +10,7 @@ struct MenuView: View {
             HStack(spacing: 12) {
                 Artwork(e.currentItem?.artworkUrl, size: 200).frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(e.currentItem?.title ?? "재생 중인 곡 없음").font(.pd(15, .semibold)).lineLimit(1)
+                    Text(e.currentItem?.title ?? String(localized: "재생 중인 곡 없음")).font(.pd(15, .semibold)).lineLimit(1)
                     Subline()
                 }
                 Spacer(minLength: 0)

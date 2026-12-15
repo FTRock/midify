@@ -159,7 +159,7 @@ struct LyricsPane: View {
         }
     }
 
-    private func empty(_ text: String) -> some View {
+    private func empty(_ text: LocalizedStringKey) -> some View {
         Text(text).font(.pd(14)).foregroundStyle(Theme.faint).frame(maxWidth: .infinity, minHeight: 160)
     }
 }

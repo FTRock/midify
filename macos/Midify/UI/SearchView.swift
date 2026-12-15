@@ -123,7 +123,7 @@ struct SearchView: View {
     @ViewBuilder private var resultList: some View {
         let tracks = results.data ?? []
         if let e = results.error, results.data == nil || results.placeholder {
-            ErrorNote(error: (e as? APIError)?.status == 429 ? APIError(status: 429, message: "지금 검색이 몰려 있어요. 잠시 후 다시 시도해 주세요") : e)
+            ErrorNote(error: (e as? APIError)?.status == 429 ? APIError(status: 429, message: String(localized: "지금 검색이 몰려 있어요. 잠시 후 다시 시도해 주세요")) : e)
                 .padding(.horizontal, -24).padding(.top, 8)
         } else if results.data == nil {
             TrackListSkeleton()

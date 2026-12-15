@@ -114,7 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 앱의 '재생' · '이동' 메뉴에 걸린 단축키인지 (메뉴에서 바로 읽어 단축키를 바꿔도 따라간다)
     private static func isPlayerShortcut(_ e: NSEvent, mods: NSEvent.ModifierFlags) -> Bool {
         guard let key = e.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return false }
-        for title in ["재생", "이동"] {
+        // 메뉴 제목은 언어마다 다르다: MidifyApp의 CommandMenu와 같은 키로 찾는다
+        for title in [String(localized: "menu.playback", defaultValue: "재생"), String(localized: "이동")] {
             guard let menu = NSApp.mainMenu?.item(withTitle: title)?.submenu else { continue }
             for item in menu.items where !item.keyEquivalent.isEmpty {
                 let itemMods = item.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift])

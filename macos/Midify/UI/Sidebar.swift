@@ -6,7 +6,7 @@ import SwiftUI
 struct Sidebar: View {
     @Environment(AppStore.self) private var store
 
-    private let nav: [(Route, String, String)] = [
+    private let nav: [(Route, LocalizedStringKey, String)] = [
         (.home, "홈", "house"),
         (.search, "검색", "magnifyingglass"),
         (.trending, "트렌딩", "chart.line.uptrend.xyaxis"),
@@ -25,14 +25,14 @@ struct Sidebar: View {
     var body: some View {
         List(selection: selection) {
             Section {
-                ForEach(nav, id: \.1) { route, label, icon in
+                ForEach(nav, id: \.0) { route, label, icon in
                     Label(label, systemImage: icon)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         // 재생 기록에선 보관함이 이미 골라져 있어 목록 선택이 바뀌지 않는다 → 눌러도 보관함으로 가게
                         .simultaneousGesture(TapGesture().onEnded { if route == .library && store.route == .history { store.go(.library) } })
                         .tag(route)
-                        .accessibilityIdentifier("nav-\(label)")
+                        .accessibilityIdentifier("nav-\(route)")
                 }
             }
 

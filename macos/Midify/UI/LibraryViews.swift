@@ -17,14 +17,14 @@ struct LibraryView: View {
                     .buttonStyle(.plain)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 16, alignment: .top)], alignment: .leading, spacing: 24) {
-                    CoverTile(title: "좋아요한 곡", sub: nil, onOpen: { store.go(.liked) }, onPlay: nil) {
+                    CoverTile(title: String(localized: "좋아요한 곡"), sub: nil, onOpen: { store.go(.liked) }, onPlay: nil) {
                         ZStack {
                             Theme.likedGradientWide
                             Image(systemName: "heart.fill").font(.system(size: 46)).foregroundStyle(.white).shadow(radius: 4)
                         }
                     }
                     ForEach(store.playlists) { pl in
-                        CoverTile(title: pl.name, sub: "\(pl.count)곡", onOpen: { store.go(.playlist(pl.id)) }, onPlay: { Task { await store.playPlaylist(pl.id) } }) {
+                        CoverTile(title: pl.name, sub: String(localized: "\(pl.count)곡"), onOpen: { store.go(.playlist(pl.id)) }, onPlay: { Task { await store.playPlaylist(pl.id) } }) {
                             Mosaic(urls: pl.artwork, radius: 0)
                         }
                     }
@@ -80,7 +80,7 @@ struct CoverTile<Cover: View>: View {
 
 /// 큰 커버 + 제목 + 재생/셔플 버튼
 struct CollectionHeader<Cover: View, Extra: View>: View {
-    let kind: String
+    let kind: LocalizedStringKey
     let title: String
     let sub: String
     var disabled = false
@@ -158,7 +158,7 @@ struct PlaylistView: View {
                     ErrorNote(error: e).padding(.top, 64)
                 } else if let d = pl.data ?? saved {
                     let total = d.tracks.reduce(0.0) { $0 + Double($1.durationMs ?? 0) / 1000 }
-                    CollectionHeader(kind: "플레이리스트", title: d.name, sub: "\(d.count)곡" + (d.count > 0 ? " · \(fmtTotal(total))" : ""),
+                    CollectionHeader(kind: "플레이리스트", title: d.name, sub: String(localized: "\(d.count)곡") + (d.count > 0 ? " · \(fmtTotal(total))" : ""),
                                      disabled: d.count == 0,
                                      onPlay: { Task { await store.playPlaylist(id) } },
                                      onShuffle: { Task { await store.playPlaylist(id, shuffle: true) } }) {
@@ -214,7 +214,7 @@ struct LikedView: View {
         let tracks = liked.data ?? saved ?? []
         PageScroll {
             VStack(alignment: .leading, spacing: 0) {
-                CollectionHeader(kind: "모음", title: "좋아요한 곡", sub: "\(tracks.count)곡", disabled: tracks.isEmpty,
+                CollectionHeader(kind: "모음", title: String(localized: "좋아요한 곡"), sub: String(localized: "\(tracks.count)곡"), disabled: tracks.isEmpty,
                                  onPlay: { Task { await store.playTracks(tracks.map(\.itunesId)) } },
                                  onShuffle: { Task { await store.playTracks(tracks.map(\.itunesId), shuffle: true) } }) {
                     ZStack {

@@ -177,7 +177,31 @@ enum RepeatMode: String, Codable, Sendable {
 
     /// 버튼을 누르면: 끔 → 전체 → 한 곡 → 끔
     var next: RepeatMode { self == .off ? .all : self == .all ? .one : .off }
-    var label: String { self == .one ? "한 곡 반복" : self == .all ? "전체 반복" : "반복" }
+    var label: String {
+        switch self {
+        case .off: String(localized: "반복")
+        case .all: String(localized: "전체 반복")
+        case .one: String(localized: "한 곡 반복")
+        }
+    }
+    /// 메뉴: 지금 → 누르면
+    var menuTitle: String {
+        switch self {
+        case .off: String(localized: "반복: 반복 끔 → 전체 반복")
+        case .all: String(localized: "반복: 전체 반복 → 한 곡 반복")
+        case .one: String(localized: "반복: 한 곡 반복 → 반복")
+        }
+    }
+    /// 버튼에 마우스를 올리면
+    var help: String {
+        switch self {
+        case .off: String(localized: "반복 (누르면 전체 반복)")
+        case .all: String(localized: "전체 반복 중 (누르면 한 곡 반복)")
+        case .one: String(localized: "한 곡 반복 중 (누르면 반복)")
+        }
+    }
+    /// 바꿨다는 알림
+    var notice: String { self == .off ? String(localized: "반복 끔") : label }
 }
 
 struct UserSettings: Codable, Equatable, Sendable {

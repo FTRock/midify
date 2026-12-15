@@ -66,12 +66,12 @@ enum Sound {
         let gains: [Double]
     }
     static let presets: [Preset] = [
-        Preset(id: "flat", name: "끔", gains: [0, 0, 0, 0, 0]),
-        Preset(id: "bass", name: "저음 강조", gains: [6, 4, 0, 0, 0]),
-        Preset(id: "treble", name: "고음 강조", gains: [0, 0, 0, 3, 6]),
-        Preset(id: "vocal", name: "보컬", gains: [-2, -1, 3, 4, 1]),
-        Preset(id: "acoustic", name: "어쿠스틱", gains: [3, 2, 0, 2, 3]),
-        Preset(id: "electronic", name: "일렉트로닉", gains: [5, 2, -1, 2, 4]),
+        Preset(id: "flat", name: String(localized: "끔"), gains: [0, 0, 0, 0, 0]),
+        Preset(id: "bass", name: String(localized: "저음 강조"), gains: [6, 4, 0, 0, 0]),
+        Preset(id: "treble", name: String(localized: "고음 강조"), gains: [0, 0, 0, 3, 6]),
+        Preset(id: "vocal", name: String(localized: "보컬"), gains: [-2, -1, 3, 4, 1]),
+        Preset(id: "acoustic", name: String(localized: "어쿠스틱"), gains: [3, 2, 0, 2, 3]),
+        Preset(id: "electronic", name: String(localized: "일렉트로닉"), gains: [5, 2, -1, 2, 4]),
     ]
 
     /// 음량 평준화 게인(dB). 줄이기만 한다 (YouTube와 같음: 키우면 리미터 없이 찢어질 수 있다). 모르면 0dB

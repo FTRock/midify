@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var showPasswordChanged = false
     @State private var confirmLogout = false
     @State private var confirmClear = false
+    @State private var language = Language.chosen
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -58,6 +59,26 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings-name")
             }
 
+            Section {
+                // 먼저 적고 나서 그린다 (아래 '다시 시작' 줄이 적은 값을 본다)
+                Picker(selection: Binding(get: { language }, set: { Language.chosen = $0; language = $0 })) {
+                    Text("기기 언어 따르기").tag(Language?.none)
+                    Divider()
+                    ForEach(Language.allCases) { l in Text(verbatim: l.name).tag(Language?.some(l)) }
+                } label: {
+                    Text("언어")
+                    Text("바꾸면 midify를 다시 시작할 때 적용돼요")
+                }
+                .accessibilityIdentifier("settings-language")
+                if Language.upcoming != .current {
+                    LabeledContent {
+                        Button("지금 다시 시작") { store.updater.restart() }.accessibilityIdentifier("settings-language-restart")
+                    } label: {
+                        Text("다시 시작하면 \(Language.upcoming.name)로 바뀌어요")
+                    }
+                }
+            }
+
             Section("오프라인 듣기") {
                 let off = OfflineStore.shared
                 let anything = !off.index.tracks.isEmpty || off.likesPinned || !off.index.playlists.isEmpty || !off.index.singles.isEmpty
@@ -67,14 +88,14 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-offline-clear")
                 } label: {
                     Text("이 기기에 저장한 곡")
-                    Text("\(off.index.tracks.count)곡 · \(fmtBytes(off.bytes))" + (off.syncing ? " · 받는 중" : "")
-                         + (off.outbox.records.isEmpty ? "" : " · 올릴 재생 기록 \(off.outbox.records.count)개"))
+                    Text([String(localized: "\(off.index.tracks.count)곡"), fmtBytes(off.bytes), off.syncing ? String(localized: "받는 중") : nil,
+                          off.outbox.records.isEmpty ? nil : String(localized: "올릴 재생 기록 \(off.outbox.records.count)개")].compactMap { $0 }.joined(separator: " · "))
                 }
                 Text("좋아요한 곡·플레이리스트 머리의 '오프라인 저장'이나 곡 메뉴로 저장해요. 인터넷이 끊기면 저장한 곡만으로 이어서 듣고, 들은 기록은 다시 연결될 때 올라가요.")
                     .font(.callout).foregroundStyle(.secondary)
             }
 
-            Section("재생") {
+            Section(String(localized: "menu.playback", defaultValue: "재생")) {
                 Toggle(isOn: Binding(get: { store.me?.settings.autoplay ?? true }, set: { v in Task { await store.updateMe(autoplay: v) } })) {
                     Text("자동 재생")
                     Text("큐가 끝나갈 때 어울리는 곡을 이어서 틀어요")
@@ -174,13 +195,13 @@ struct SettingsView: View {
             Button("취소", role: .cancel) {}
             Button("로그아웃", role: .destructive) { Task { await store.logout() } }
         } message: {
-            Text("다시 들어오려면 아이디와 비밀번호가 필요해요." + (OfflineStore.shared.index.tracks.isEmpty ? "" : " 이 기기에 저장한 곡도 지워져요."))
+            Text(OfflineStore.shared.index.tracks.isEmpty ? "다시 들어오려면 아이디와 비밀번호가 필요해요." : "다시 들어오려면 아이디와 비밀번호가 필요해요. 이 기기에 저장한 곡도 지워져요.")
         }
         .alert("이 기기에 저장한 곡을 모두 지울까요?", isPresented: $confirmClear) {
             Button("취소", role: .cancel) {}
             Button("모두 지우기", role: .destructive) {
                 OfflineStore.shared.clearAll()
-                store.toast("이 기기에 저장한 곡을 모두 지웠어요")
+                store.toast(String(localized: "이 기기에 저장한 곡을 모두 지웠어요"))
             }
         } message: {
             Text("\(OfflineStore.shared.index.tracks.count)곡 · \(fmtBytes(OfflineStore.shared.bytes)). 좋아요·플레이리스트 저장도 꺼져요.")
@@ -190,13 +211,13 @@ struct SettingsView: View {
     private var updateStatus: String {
         let u = store.updater
         switch u.phase {
-        case .idle: return u.enabled ? "새 버전은 저절로 받아 뒀다가 앱을 끌 때 설치해요" : "개발 빌드라 자동 업데이트를 하지 않아요"
-        case .checking: return "새 버전 확인 중…"
-        case .upToDate: return "최신 버전이에요"
-        case .downloading(let p): return "새 버전 받는 중… \(Int(p * 100))%"
-        case .ready(let v): return "v\(v) 준비됨 · 앱을 끌 때 설치돼요"
-        case .installing: return "설치하는 중…"
-        case .manual(let v, let reason): return "새 버전 v\(v)이 있어요 · \(reason)"
+        case .idle: return u.enabled ? String(localized: "새 버전은 저절로 받아 뒀다가 앱을 끌 때 설치해요") : String(localized: "개발 빌드라 자동 업데이트를 하지 않아요")
+        case .checking: return String(localized: "새 버전 확인 중…")
+        case .upToDate: return String(localized: "최신 버전이에요")
+        case .downloading(let p): return String(localized: "새 버전 받는 중… \(Int(p * 100))%")
+        case .ready(let v): return String(localized: "v\(v) 준비됨 · 앱을 끌 때 설치돼요")
+        case .installing: return String(localized: "설치하는 중…")
+        case .manual(let v, let reason): return String(localized: "새 버전 v\(v)이 있어요 · \(reason)")
         case .failed(let message): return message
         }
     }
@@ -216,7 +237,7 @@ struct SettingsView: View {
         case .manual:
             Button("dmg 받기") { u.openDownload() }
         default:
-            Button("확인") { Task { await u.check(userInitiated: true) } }.accessibilityIdentifier("update-check")
+            Button(String(localized: "update.check", defaultValue: "확인")) { Task { await u.check(userInitiated: true) } }.accessibilityIdentifier("update-check")
         }
     }
 
@@ -273,8 +294,8 @@ private struct PasswordSheet: View {
 
     private func submit() {
         guard !busy, !current.isEmpty else { return }
-        if next.count < 8 { error = "새 비밀번호는 8자 이상으로 정해 주세요"; focus = 1; return }
-        if next != again { error = "새 비밀번호가 서로 달라요"; focus = 2; return }
+        if next.count < 8 { error = String(localized: "새 비밀번호는 8자 이상으로 정해 주세요"); focus = 1; return }
+        if next != again { error = String(localized: "새 비밀번호가 서로 달라요"); focus = 2; return }
         busy = true
         error = nil
         Task {

@@ -14,7 +14,7 @@ import MediaPlayer
 ///           sound:normalize|gapless=on|off · sound:crossfade=초 · sound:eq=프리셋 · tapgain:초(지금 덱 탭이 바꾼 소리 크기 dB)
 ///           qmove:from;to(큐 인덱스) · rmq:N(큐에서 빼기) · clearq · undo(편집 › 실행 취소) · undotoast(알림의 되돌리기) · volume:0~1 · mute
 ///           artistof:N · albumof:N(지금 큐 N번째 곡의 아티스트·앨범 화면) · plmove:이름;from;to · rmpl:이름;N
-///           artist:ID · album:ID(그 화면으로) · back · scroll:Y(본문 세로) · shelf:제목;X(선반 가로) · expand(아티스트 '모두 보기')
+///           artist:ID · album:ID(그 화면으로) · back · scroll:Y(본문 세로) · shelf:이름;X(선반 가로. 이름 = recent|recommended) · expand(아티스트 '모두 보기')
 ///           closewin · openwin(메인 창 닫기·다시 열기)
 ///           user:아이디 · login:아이디(비밀번호는 MIDIFY_E2E_PASSWORD — 로그에 안 남게) · logout · quit
 ///           rename:아이디;새아이디(계정 관리 화면에서 그 줄의 아이디 변경을 열고 저장)
@@ -217,7 +217,7 @@ enum E2E {
         case "user": await s.switchUser(arg)
         case "login":
             let err = await s.login(server: Settings.serverURL.absoluteString, username: arg, password: env["MIDIFY_E2E_PASSWORD"] ?? "")
-            emit(["login": err ?? "ok"])
+            emit(["login": err?.message ?? "ok"])
         case "logout": await s.logout()
         case "rename":
             let p = arg.split(separator: ";", maxSplits: 1).map(String.init)

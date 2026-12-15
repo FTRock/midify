@@ -587,7 +587,7 @@ final class PlayerEngine {
         if state.isLocal {
             // 기기 큐: 이 기기에 저장한 m4a 파일
             guard let it = state.items[safe: entry.index], let file = localFile?(it) else {
-                errorText = "이 기기에 저장한 파일을 찾지 못했어요"
+                errorText = String(localized: "이 기기에 저장한 파일을 찾지 못했어요")
                 return refreshPlaybackState()
             }
             item = AVPlayerItem(url: file)
@@ -660,7 +660,7 @@ final class PlayerEngine {
             seekTarget = nil
             if offline, loaded?.isLocal == false { return offlineFallback() }
             if loaded?.isLocal == false, Net.isOfflineError(item.error ?? URLError(.unknown)) { Net.shared.check() }
-            errorText = item.error?.localizedDescription ?? "스트림을 열 수 없어요"
+            errorText = item.error?.localizedDescription ?? String(localized: "스트림을 열 수 없어요")
             refreshPlaybackState()
         default:
             break
@@ -1022,7 +1022,7 @@ final class PlayerEngine {
         let cur = target ?? (currentIndex >= 0 ? currentIndex : min(q.cursorIndex, q.items.count - 1))
         let saved = q.items.filter { localFile?($0) != nil }
         guard !saved.isEmpty else {
-            errorText = "오프라인이에요. 이 큐에는 이 기기에 저장한 곡이 없어요"
+            errorText = String(localized: "오프라인이에요. 이 큐에는 이 기기에 저장한 곡이 없어요")
             return false
         }
         let exact = saved.firstIndex { $0.index == cur }
