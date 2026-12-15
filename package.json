@@ -10,7 +10,8 @@
     "dev:server": "bun run --filter @midify/server dev",
     "dev:web": "bun run --filter @midify/web dev",
     "typecheck": "bun run --filter '*' typecheck",
-    "test": "bun run --filter '*' test",
+    "test": "bun run test:strings && bun run --filter '*' test",
+    "test:strings": "bun test ./macos/strings.test.ts ./windows/dev/i18n.test.js",
     "db": "bun run --filter @midify/server db"
   },
   "trustedDependencies": [

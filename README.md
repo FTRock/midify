@@ -15,6 +15,7 @@
 - **가사**: 싱크 가사 우선
 - **오프라인 듣기**: 곡·플레이리스트·좋아요를 기기에 저장해 두면 인터넷 없이
 - **소리**: 음량 평준화 · 곡 사이 공백 없애기 · 크로스페이드 · 5밴드 이퀄라이저 (아이폰·아이패드 홈 화면 앱은 빠짐)
+- **한국어·영어·일본어**: 기기 언어를 따르고 설정에서 바꾼다 (기기마다 따로)
 - **YouTube 곡** (설정에서 켬, 기본 꺼짐): iTunes에 없는 노래도 YouTube 영상을 곡으로 검색에 섞는다
 
 클라이언트
@@ -127,6 +128,7 @@ bun run typecheck
 ```
 
 - 계정 관리 화면은 개발 쿠키로는 못 들어간다. `bun run admin`으로 만든 계정으로 로그인한다
+- 문구를 더하거나 고치면 세 언어를 같이 적는다: 웹 `apps/web/src/lib/messages.ts` · 맥 `macos/Midify/Resources/Localizable.xcstrings` · Windows `windows/src-tauri/src/i18n.rs`와 `windows/ui/i18n.js`. 빠지면 테스트가 잡는다 (맥·Windows 화면만 빨리 보려면 `bun run test:strings`). 서버 오류 문장은 한국어로 두고 앱이 코드(`error`)를 보고 옮긴다
 - 추천 평가: `cd apps/server && bun run eval:recommend` (가상 청취 기록으로 '다음에 들은 곡이 추천 10곡 안에 있었나'를 신호별로 비교)
 - 아이콘·워드마크: `cd apps/web && bun scripts/make-icons.ts` (글꼴 윤곽선 → SVG → PNG)
 
