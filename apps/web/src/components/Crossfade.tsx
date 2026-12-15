@@ -1,12 +1,17 @@
 import { createComputed, type JSX, on } from 'solid-js'
-import { DUR, EASE, fadeAway, play, swapMotion } from '../lib/motion.ts'
+import { DUR, EASE, fadeAway, play, swapMotion, turnIn, turnOut } from '../lib/motion.ts'
+import { turn } from '../lib/turn.ts'
+
+/** 글자가 옆으로 넘어가는 모양. 아트보다 짧게 */
+const TEXT_TURN = { dist: 44, text: true }
 
 /**
  * 곡이 바뀔 때 글자(제목·아티스트)를 부드럽게: 옛 글자는 살짝 올라가며 빠지고, 새 글자는 아래에서 떠오른다.
  * key가 바뀌는 순간 바뀌기 직전 모습을 복제해 겹친다 (createComputed는 글자를 고치는 렌더 효과보다 먼저 돈다).
+ * turn(크게 보기)이면 위아래 대신 곡이 넘어가는 쪽으로: 아트와 같은 방향 (lib/turn.ts).
  * opacity·transform만 움직여 합성기에서 돈다. 자리·크기는 새 글자가 정하고, 옛 글자는 그 위에 absolute로
  */
-export function Crossfade(p: { key: unknown; class?: string; children: JSX.Element }): JSX.Element {
+export function Crossfade(p: { key: unknown; class?: string; turn?: boolean; children: JSX.Element }): JSX.Element {
   let box: HTMLDivElement | undefined
   let live: HTMLDivElement | undefined
   let ghost: HTMLElement | null = null
@@ -16,7 +21,12 @@ export function Crossfade(p: { key: unknown; class?: string; children: JSX.Eleme
       () => {
         ghost?.remove()
         ghost = null
-        if (!box || !live || !swapMotion()) return
+        if (!box || !live || !swapMotion() || box.closest('[data-swiping]')) return
+        if (p.turn) {
+          const { dir } = turn()
+          if (turnOut(live, dir, TEXT_TURN)) turnIn(live, dir, TEXT_TURN)
+          return
+        }
         const g = live.cloneNode(true) as HTMLElement
         g.setAttribute('aria-hidden', 'true')
         g.inert = true

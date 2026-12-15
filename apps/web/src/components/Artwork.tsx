@@ -1,7 +1,8 @@
 import Disc3 from 'lucide-solid/icons/disc-3'
-import { batch, createEffect, createSignal, For, on, Show } from 'solid-js'
-import { EASE, fadeAway, markArtLoaded, play, revealOnLoad, swapMotion } from '../lib/motion.ts'
+import { batch, createEffect, createSignal, For, on, onMount, Show } from 'solid-js'
+import { EASE, fadeAway, markArtLoaded, play, revealOnLoad, swapMotion, type Turn, turnIn, turnOut } from '../lib/motion.ts'
 import { offline } from '../lib/net.ts'
+import { turn } from '../lib/turn.ts'
 
 /** YouTube 곡의 아트 = 영상 썸네일 (서버 sources/youtube-song.ts). 작은 자리엔 320x180(mqdefault)이면 충분 */
 const YT_THUMB = /^(https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/)[a-z0-9_]+\.jpg$/
@@ -29,11 +30,31 @@ export function warmArt(urls: (string | null | undefined)[], size: number) {
   }
 }
 
+/** 크게 보기의 큰 아트가 곡이 넘어갈 때 움직이는 모양 (거리는 아트 너비의 몇 배). 손으로 밀어 넘길 때(gestures.ts swipe)와 닮게 */
+const ART_TURN = { part: 0.42, scale: 0.9 }
+/** 새 그림을 이만큼 기다리고, 그래도 안 오면 작은 그림으로, 그것도 안 오면 자리표시로 넘긴다 (ms) */
+const ART_WAIT = 900
+const ART_WAIT_SMALL = 900
+
+/** 그림을 받아 풀어 둔다. 못 받으면 null */
+const ready = (src: string) => {
+  const pre = new Image()
+  pre.decoding = 'async'
+  pre.src = src
+  return pre.decode().then(
+    () => (markArtLoaded(pre.src), src),
+    () => null,
+  )
+}
+const later = (ms: number) => new Promise<'late'>((r) => setTimeout(r, ms, 'late'))
+
 /**
  * fade: 그림이 바뀌면(곡이 바뀜) 새 그림을 다 받아 풀어 둔 뒤 옛 그림 한 장을 위에 겹쳐 투명하게 한다.
  * 움직이는 건 그 한 장의 opacity뿐이고 새 그림은 밑에 이미 다 그려져 있다 (둘 다 반투명해지는 순간 어두워지지 않게)
+ * turn(크게 보기): 곡이 넘어갈 땐 겹치는 대신 아트째로 넘어간다. 다음 곡이면 왼쪽으로 나가고 오른쪽에서 들어온다 (lib/turn.ts).
+ * 같은 앨범이라 그림이 같아도 곡이 바뀌면 넘어간다
  */
-export function Artwork(p: { url: string | null | undefined; class?: string; rounded?: string; size?: number; fade?: boolean }) {
+export function Artwork(p: { url: string | null | undefined; class?: string; rounded?: string; size?: number; fade?: boolean; turn?: boolean }) {
   const [failed, setFailed] = createSignal(false)
   const want = () => {
     const u = p.url
@@ -45,48 +66,67 @@ export function Artwork(p: { url: string | null | undefined; class?: string; rou
   let img: HTMLImageElement | undefined
   let seq = 0
 
-  const swapTo = (next: string | null) => {
+  const set = (next: string | null) =>
+    batch(() => {
+      setFailed(false)
+      setShown(next)
+    })
+
+  /** 제자리에서 겹쳐 바꾼다 */
+  const fadeTo = (next: string | null) => {
     const cur = img
-    if (box && cur?.isConnected && cur.complete && cur.naturalWidth > 0 && swapMotion()) {
-      box.querySelector('[data-art-ghost]')?.remove()
+    const move = box && swapMotion() && !box.closest('[data-swiping]')
+    const over = move && cur?.isConnected && cur.complete && cur.naturalWidth > 0
+    if (over) {
+      box!.querySelector('[data-art-ghost]')?.remove()
       const g = cur.cloneNode() as HTMLImageElement
       g.dataset.artGhost = ''
       g.removeAttribute('loading')
       g.removeAttribute('decoding') // 이미 풀어 둔 옛 그림: 한 프레임도 늦지 않게 바로 그린다
       g.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none'
-      box.appendChild(g)
+      box!.appendChild(g)
       fadeAway(g, { opacity: [1, 0] }, { duration: 0.45, easing: EASE.move })
     }
-    batch(() => {
-      setFailed(false)
-      setShown(next)
-    })
-    // 기다리다 그냥 바꾼 경우(느린 망): 새 그림이 오면 살짝 또렷해지게
-    const el = img
-    if (el && next && !el.complete) {
-      el.style.opacity = '0'
-      el.addEventListener('load', () => (play(el, { opacity: [0, 1] }) ? undefined : (el.style.opacity = '')), { once: true })
-    }
+    set(next)
+    if (move && !over && next) play(img, { opacity: [0, 1] }) // 자리표시에서 그림으로
+  }
+  /** 아트째로 넘긴다 */
+  const turnTo = (next: string | null, dir: Turn) => {
+    if (!box) return set(next)
+    const shape = { dist: box.offsetWidth * ART_TURN.part, scale: ART_TURN.scale }
+    const moved = turnOut(box, dir, shape)
+    set(next)
+    if (moved) turnIn(box, dir, shape)
   }
 
   createEffect(
     on(
-      want,
-      (next) => {
+      () => [want(), p.turn ? turn() : null] as const,
+      ([next, t], prev) => {
         const n = ++seq
-        if (!p.fade) {
-          return batch(() => {
-            setFailed(false)
-            setShown(next)
-          })
-        }
-        if (!next) return swapTo(null) // 새 곡엔 아트가 없음: 옛 그림만 걷어 낸다
-        const pre = new Image()
-        pre.decoding = 'async'
-        pre.src = next
-        // 늦어도 이만큼만 기다린다: 느린 망에서 옛 곡 아트가 오래 남지 않게
-        const go = () => n === seq && swapTo(next)
-        void Promise.race([pre.decode(), new Promise((r) => setTimeout(r, 1500))]).then(go, go)
+        if (!p.fade) return set(next)
+        // 곡이 넘어간 것인지: 같은 곡인데 주소만 바뀌었으면(오프라인 전환) 제자리에서
+        const moved = t && t.id !== prev?.[1]?.id ? t.dir : null
+        const go = (u: string | null) => (moved ? turnTo(u, moved) : fadeTo(u))
+        if (!next || next === shown()) return go(next) // 새 곡엔 아트가 없거나, 같은 앨범이라 이미 떠 있는 그림
+        if (document.hidden) return set(next) // 잠금 화면: 기다릴 것 없이 바로 (가려진 동안엔 그림 풀기가 멈추기도 한다)
+        void (async () => {
+          const full = ready(next)
+          let got = await Promise.race([full, later(ART_WAIT)])
+          if (got === 'late' && n === seq) {
+            // 느린 망: 옛 곡 아트가 오래 남지 않게 작은 그림이라도 먼저 (미니 플레이어가 받아 둔 크기)
+            const small = p.url && p.size && p.size > 200 ? artUrl(p.url, 120) : null
+            const some = small ? Promise.race([full, ready(small).then((u) => u ?? full)]) : full
+            got = await Promise.race([some, later(ART_WAIT_SMALL)])
+          }
+          if (n !== seq) return
+          if (document.hidden) return set(next) // 기다리는 사이 화면이 꺼졌다
+          // 못 받았으면(null) 그대로 걸어 본다: 정말 없으면 img의 onError가 자리표시로
+          if (got === next || got === null) return go(next)
+          go(got === 'late' ? null : got)
+          const u = await full
+          if (n === seq && u) fadeTo(u)
+        })()
       },
       { defer: true },
     ),
@@ -182,39 +222,59 @@ export function warmBlurredArt(url: string | null | undefined) {
 }
 
 /**
- * 곡이 바뀌면 두 장을 번갈아 쓴다: 뒤 장에 새 그림을 그리고 위로 올려 또렷해지게 (opacity만). class는 감싸는 상자에
+ * 두 장을 겹쳐 쓴다: 아래 장은 지금 보이는 배경, 위 장은 새 곡의 배경이 또렷해지는 동안만 (opacity만). 다 또렷해지면 아래 장에 옮겨 그린다.
+ * 또렷해지는 중에 또 바뀌면 그때 보이던 섞인 모습을 아래 장에 굳히고 이어 간다 (연달아 넘겨도 어두워졌다 밝아지지 않게). class는 감싸는 상자에
  */
 export function BlurredArt(p: { url: string | null | undefined; class?: string }) {
-  const layers: HTMLCanvasElement[] = []
-  let front: HTMLCanvasElement | null = null
-  createEffect(() => {
-    const u = p.url
-    if (!u) return
-    blurredOf(u, (src) => {
-      if (p.url !== u || layers.length < 2) return
-      const back = front === layers[0] ? layers[1]! : layers[0]!
-      back.getContext('2d')?.drawImage(src, 0, 0)
-      const old = front
-      front = back
-      back.style.zIndex = '1'
-      if (old) old.style.zIndex = '0'
-      const show = () => {
-        back.style.opacity = '1'
-        if (old && front === back) old.style.opacity = '0'
-      }
-      if (!old || !swapMotion()) return show()
-      const a = play(back, { opacity: [0, 1] }, { duration: 0.6, easing: EASE.move })
-      if (!a) return show()
-      void a.finished.then(() => front === back && show(), () => {})
-    })
-  })
-  const canvas = () => (
-    <canvas ref={(el) => layers.push(el)} width={BLUR_PX} height={BLUR_PX} class="absolute inset-0 size-full object-cover" style={{ opacity: 0 }} />
+  let base!: HTMLCanvasElement
+  let top!: HTMLCanvasElement
+  let empty = true
+  let anim: ReturnType<typeof play> = null
+  const draw = (to: HTMLCanvasElement, from: HTMLCanvasElement, alpha = 1) => {
+    const ctx = to.getContext('2d')
+    if (!ctx) return
+    ctx.globalAlpha = alpha
+    ctx.drawImage(from, 0, 0)
+    ctx.globalAlpha = 1
+  }
+  /** 위 장에 보이는 만큼을 아래 장에 굳히고 위 장을 비운다 */
+  const settle = () => {
+    if (!anim) return
+    const seen = Number(getComputedStyle(top).opacity)
+    const a = anim
+    anim = null
+    draw(base, top, seen)
+    a.cancel()
+    top.style.opacity = '0'
+  }
+  onMount(() =>
+    createEffect(() => {
+      const u = p.url
+      if (!u) return
+      blurredOf(u, (src) => {
+        if (p.url !== u) return
+        settle()
+        if (empty || !swapMotion()) {
+          empty = false
+          draw(base, src)
+          base.style.opacity = '1'
+          return
+        }
+        draw(top, src)
+        const a = play(top, { opacity: [0, 1] }, { duration: 0.6, easing: EASE.move })
+        if (!a) return draw(base, src)
+        anim = a
+        void a.finished.then(() => anim === a && settle(), () => {})
+      })
+    }),
+  )
+  const canvas = (ref: (el: HTMLCanvasElement) => void) => (
+    <canvas ref={ref} width={BLUR_PX} height={BLUR_PX} class="absolute inset-0 size-full object-cover" style={{ opacity: 0 }} />
   )
   return (
     <div aria-hidden="true" class={p.class}>
-      {canvas()}
-      {canvas()}
+      {canvas((el) => (base = el))}
+      {canvas((el) => (top = el))}
     </div>
   )
 }

@@ -90,7 +90,7 @@ function SidePanel(p: { inert?: boolean }) {
               <X class="size-4" />
             </button>
           </div>
-          <div ref={body} id="panel-body" role="tabpanel" aria-labelledby={`panel-tab-${pv()}`} class="flex min-h-0 flex-1 flex-col">
+          <div ref={body} id="panel-body" role="tabpanel" aria-labelledby={`panel-tab-${pv()}`} class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <Switch>
               <Match when={pv() === 'queue'}>
                 <div class="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4">

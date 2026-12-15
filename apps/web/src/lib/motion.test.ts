@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from 'bun:test'
-import { bezier, css, DUR, EASE, fx, play, setReduced, simulateSpring, SPRING, springEase } from './motion.ts'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { bezier, css, DUR, EASE, fx, play, setReduced, simulateSpring, SPRING, springEase, turnOf } from './motion.ts'
 
 afterEach(() => setReduced(false))
 
@@ -70,4 +70,22 @@ test('스프링 곡선(Motion One용): 0에서 시작해 1에서 끝, 시간은 
   expect(s.duration).toBeGreaterThan(0.2)
   expect(s.duration).toBeLessThan(1.5)
   expect(Math.max(...Array.from({ length: 50 }, (_, i) => s.easing(i / 50)))).toBeGreaterThan(1)
+})
+
+describe('곡이 넘어가는 방향 (turnOf)', () => {
+  test('뒤 곡이면 앞으로, 앞 곡이면 뒤로', () => {
+    expect(turnOf(1, 2, 5, false)).toBe(1)
+    expect(turnOf(1, 4, 5, false)).toBe(1)
+    expect(turnOf(2, 1, 5, false)).toBe(-1)
+    expect(turnOf(4, 0, 5, false)).toBe(-1)
+  })
+  test('전체 반복: 맨 끝에서 맨 앞으로 돌아가는 건 다음 곡', () => {
+    expect(turnOf(4, 0, 5, true)).toBe(1)
+    expect(turnOf(1, 0, 2, true)).toBe(1)
+    expect(turnOf(3, 0, 5, true)).toBe(-1)
+  })
+  test('다른 큐를 새로 틀면 (앞 곡이 큐에 없음) 앞으로', () => {
+    expect(turnOf(-1, 0, 5, false)).toBe(1)
+    expect(turnOf(3, -1, 5, false)).toBe(1)
+  })
 })

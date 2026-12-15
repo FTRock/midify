@@ -12,6 +12,7 @@
  * - 한 번 툭 (좋아요 등): play(el, 키프레임)
  * - 목록 행이 들어오고 빠지고 자리 바꿀 때 미끄러지게: 목록 ref={flipList}, 행마다 data-flip-key
  * - 화면(경로)이 바뀔 때: pageIn(main)
+ * - 크게 보기에서 곡이 넘어갈 때 (아트 · 제목 · 가사): turnOut(el) → 내용 바꾸기 → turnIn(el). 방향은 lib/turn.ts
  * - 막대(재생 위치·음량) 손잡이가 순간 이동할 때 (눌러서 옮김·가사 줄에 붙음·키·음소거): createGlide(값)으로 그린다
  * - 코드가 스크롤을 옮길 때 (가사 줄 따라가기, 선반 넘기기, 탭 다시 눌러 맨 위로): scrollGlide(el, { top | left })
  *   손가락·휠로 미는 스크롤과 그 끝의 붙기(scroll-snap)는 브라우저 그대로 둔다 (손 속도를 이어받는 게 더 자연스럽다)
@@ -242,6 +243,92 @@ export function fadeAway(ghost: Element, keyframes: MotionKeyframesDefinition, o
   setTimeout(done, ((Number(o.duration) || DUR.base) + 0.3) * 1000)
 }
 
+/** 곡이 넘어가는 방향: 1 = 다음 곡 (왼쪽으로 나가고 오른쪽에서 들어온다), -1 = 이전 곡 */
+export type Turn = 1 | -1
+
+/** 큐의 from번째에서 to번째로 (없으면 -1). loop: 전체 반복이라 맨 끝 다음이 맨 앞 */
+export function turnOf(from: number, to: number, count: number, loop: boolean): Turn {
+  if (from < 0 || to < 0) return 1 // 다른 큐를 새로 틂: 앞으로
+  if (loop && from === count - 1 && to === 0) return 1
+  return to < from ? -1 : 1
+}
+
+/** 넘어가는 모양 */
+export interface TurnShape {
+  /** 움직이는 거리 (px) */
+  dist: number
+  /** 멀리 있을 때 크기 */
+  scale?: number
+  /** 글자: 옛 글자가 거의 사라진 뒤 새 글자가 또렷해진다 (반투명한 두 글이 겹쳐 지저분해 보이지 않게) */
+  text?: boolean
+}
+/** 이보다 빨리 또 넘기면 (연달아 누르기) 새 모습을 기다림 없이 바로 또렷하게: 누르는 동안 제목이 안 보이지 않게 (ms) */
+const TURN_RUSH = 350
+const turnedAt = new WeakMap<Element, number>()
+const rushed = new WeakSet<Element>()
+const turnAt = (dir: number, s: TurnShape) => `translateX(${dir * s.dist}px) scale(${s.scale ?? 1})`
+
+/**
+ * 곡이 넘어가며 옛 모습이 빠진다: 내용을 바꾸기 직전에 부르면 지금 모습을 복제해 그 자리에 겹치고, 밀려 나가며 사라지게 한다.
+ * 들어오던 중에 또 넘기면 그 자리 · 그 투명도에서 이어서 나간다 (연달아 눌러도 튀지 않게).
+ * 손가락으로 밀어 넘기는 중이면(gestures.ts swipe) 이미 카드째 나갔다 들어오므로 아무것도 하지 않는다. 움직였는지를 돌려준다
+ */
+export function turnOut(el: HTMLElement, dir: Turn, s: TurnShape): boolean {
+  if (!swapMotion() || el.offsetWidth === 0 || el.closest('[data-swiping]')) return false
+  const now = performance.now()
+  if (now - (turnedAt.get(el) ?? -Infinity) < TURN_RUSH) rushed.add(el)
+  else rushed.delete(el)
+  turnedAt.set(el, now)
+  const { opacity, transform } = getComputedStyle(el)
+  const from = { opacity: Number(opacity), transform }
+  const g = el.cloneNode(true) as HTMLElement
+  g.setAttribute('aria-hidden', 'true')
+  g.dataset.turnGhost = ''
+  g.inert = true
+  // 사라지는 사본이 같은 이름표(data-testid·id)로 잡히지 않게
+  for (const x of [g, ...g.querySelectorAll('[data-testid],[id]')]) {
+    x.removeAttribute('data-testid')
+    x.removeAttribute('id')
+  }
+  // 이미 풀어 둔 그림: 한 프레임도 늦지 않게 바로 그린다
+  for (const img of g.querySelectorAll('img')) {
+    img.removeAttribute('loading')
+    img.removeAttribute('decoding')
+  }
+  Object.assign(g.style, {
+    position: 'absolute',
+    left: `${el.offsetLeft}px`,
+    top: `${el.offsetTop}px`,
+    width: `${el.offsetWidth}px`,
+    height: `${el.offsetHeight}px`,
+    maxWidth: 'none',
+    maxHeight: 'none',
+    margin: '0',
+    pointerEvents: 'none',
+  })
+  const { scrollTop } = el
+  el.after(g)
+  g.scrollTop = scrollTop // 복제는 스크롤 자리를 잃는다 (가사)
+  const sp = springEase(SPRING.turn)
+  fadeAway(
+    g,
+    { opacity: [from.opacity, 0], transform: [from.transform, turnAt(-dir, s)] },
+    { duration: sp.duration, easing: sp.easing, opacity: s.text ? { duration: 0.14, easing: 'linear' } : { duration: 0.26, easing: EASE.move } },
+  )
+  return true
+}
+
+/** 새 모습이 반대쪽에서 들어온다 (turnOut 뒤에) */
+export function turnIn(el: HTMLElement, dir: Turn, s: TurnShape) {
+  const sp = springEase(SPRING.turn)
+  const opacity = rushed.has(el)
+    ? { duration: 0.12, easing: 'ease-out' as const }
+    : s.text
+      ? { duration: 0.28, easing: 'ease-out' as const, delay: 0.11 }
+      : { duration: 0.34, easing: EASE.enter, delay: 0.04 }
+  return play(el, { opacity: [0, 1], transform: [turnAt(dir, s), 'none'] }, { duration: sp.duration, easing: sp.easing, opacity })
+}
+
 /**
  * 따로 들고 나는 여러 요소 (토스트). 자식은 요소로 그려지는 것이어야 한다 (<For>로 그린 div 등).
  * 빠지는 요소는 제자리에 남아 사라진 뒤 빠진다 (그동안 클릭 안 됨)
@@ -388,6 +475,8 @@ export const SPRING = {
   pop: { response: 0.42, bounce: 0.26 },
   /** 손가락을 따라가던 카드가 제자리로 (곡 넘기기 카드·놓친 끌기) */
   snap: { response: 0.32, bounce: 0.14 },
+  /** 크게 보기에서 곡이 넘어갈 때: 손으로 밀어 넘긴 카드(snap)보다 조금 느긋하게 */
+  turn: { response: 0.44, bounce: 0.1 },
   /** 휴대폰 메뉴 시트가 올라올 때: 살짝 넘쳤다 내려앉는다 */
   menu: { response: 0.44, bounce: 0.16 },
 } satisfies Record<string, SpringSpec>

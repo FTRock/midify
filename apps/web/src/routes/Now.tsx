@@ -4,7 +4,7 @@ import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { createEffect, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { Artwork, BlurredArt, warmArt, warmBlurredArt } from '../components/Artwork.tsx'
 import { Crossfade } from '../components/Crossfade.tsx'
-import { Lyrics } from '../components/Lyrics.tsx'
+import { Lyrics, warmLyrics } from '../components/Lyrics.tsx'
 import { openMenu } from '../components/Menu.tsx'
 import { Scrubber, Subline, Transport } from '../components/PlayerBar.tsx'
 import { QueueView } from '../components/QueueView.tsx'
@@ -30,11 +30,12 @@ export function NowLayer() {
 
 function Sheet() {
   onCleanup(() => setNowLayer(null))
-  // 다음 곡 아트(큰 것·흐린 배경)를 미리: 곡이 바뀌는 순간 이미 풀려 있어 바로 겹쳐 바뀐다. 시트가 열려 있을 때만
+  // 다음 곡 아트(큰 것·흐린 배경)와 가사를 미리: 곡이 바뀌는 순간 이미 와 있어 한꺼번에 넘어간다. 시트가 열려 있을 때만
   createEffect(() => {
-    const next = nextItem()?.artworkUrl
-    warmArt([next], 1000)
-    warmBlurredArt(next)
+    const next = nextItem()
+    warmArt([next?.artworkUrl], 1000)
+    warmBlurredArt(next?.artworkUrl)
+    warmLyrics(next?.trackId)
   })
   return (
     <div
@@ -107,13 +108,13 @@ function NowPage() {
               {/* 아트를 옆으로 밀면 다음/이전 곡. 여닫을 때 아트가 미니 플레이어와 이 자리 사이를 난다 (data-now-art) */}
               <div
                 data-now-art
-                class={`min-h-0 flex-1 items-center justify-center md:flex md:flex-none ${tab() === 'art' ? 'flex' : 'hidden'}`}
+                class={`relative min-h-0 flex-1 items-center justify-center md:flex md:flex-none ${tab() === 'art' ? 'flex' : 'hidden'}`}
                 ref={(el) => {
                   art = el
                   swipe(el, { left: () => engine().next(), right: () => engine().prev() }, el)
                 }}
               >
-                <Artwork url={item().artworkUrl} size={1000} fade class="aspect-square max-h-full w-full max-w-[min(88vw,460px)] shadow-2xl shadow-black/60" rounded="rounded-2xl" />
+                <Artwork url={item().artworkUrl} size={1000} fade turn class="aspect-square max-h-full w-full max-w-[min(88vw,460px)] shadow-2xl shadow-black/60" rounded="rounded-2xl" />
               </div>
               <div ref={side} class={`min-h-0 flex-1 overflow-hidden md:hidden ${tab() === 'art' ? 'hidden' : 'block'}`}>
                 <Switch>
@@ -129,7 +130,7 @@ function NowPage() {
               </div>
 
               <div class="flex items-center gap-3">
-                <Crossfade key={item().trackId} class="min-w-0 flex-1">
+                <Crossfade key={item().trackId} turn class="min-w-0 flex-1">
                   <div class="truncate text-2xl font-bold tracking-tight" data-testid="now-title">{item().title}</div>
                   <Subline class="text-base" link />
                 </Crossfade>

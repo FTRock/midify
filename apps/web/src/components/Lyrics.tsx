@@ -1,10 +1,30 @@
-import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { createComputed, createEffect, createMemo, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { api, unwrap } from '../lib/api.ts'
-import { DUR, scrollGlide } from '../lib/motion.ts'
-import { createQ } from '../lib/query.ts'
+import { DUR, play, scrollGlide, turnIn, turnOut } from '../lib/motion.ts'
+import { createQ, queryClient } from '../lib/query.ts'
+import { turn } from '../lib/turn.ts'
 import { activeLine, parseLrc } from '../player/lyrics.ts'
 import { addLyricSource, scrubTarget } from '../player/scrub.ts'
 import { engine, player } from '../player/store.ts'
+
+/** 어느 곡의 가사인지 같이 들고 있는다: 곡이 막 바뀐 순간엔 아직 앞 곡의 가사가 남아 있다 */
+const lyricsQuery = (trackId: number | undefined) => ({
+  queryKey: ['lyrics', trackId],
+  queryFn: async () => ({ ...(await unwrap(api.tracks({ trackId: trackId! }).lyrics.get())), of: trackId! }),
+  enabled: trackId !== undefined,
+  staleTime: 60 * 60_000,
+  retry: 1,
+})
+
+/** 다음 곡 가사를 미리: 곡이 넘어갈 때 '불러오는 중'이 번쩍이지 않게 */
+export function warmLyrics(trackId: number | undefined) {
+  if (trackId !== undefined) void queryClient.prefetchQuery(lyricsQuery(trackId))
+}
+
+/** 곡이 넘어갈 때 가사가 옆으로 움직이는 모양 */
+const LYRICS_TURN = { dist: 56, text: true }
+/** 새 가사가 이보다 늦으면 '불러오는 중'을 보여 준다 */
+const LYRICS_WAIT = 600
 
 /**
  * 싱크 가사면 지금 줄을 따라가고, 줄을 누르면 그 위치로. 일반 가사면 그냥 보여준다.
@@ -12,14 +32,13 @@ import { engine, player } from '../player/store.ts'
  */
 export function Lyrics(p: { class?: string; big?: boolean }) {
   const trackId = () => player.item?.trackId
-  const q = createQ(() => ({
-    queryKey: ['lyrics', trackId()],
-    queryFn: () => unwrap(api.tracks({ trackId: trackId()! }).lyrics.get()),
-    enabled: trackId() !== undefined,
-    staleTime: 60 * 60_000,
-    retry: 1,
-  }))
-  const lines = createMemo(() => (q.data?.synced ? parseLrc(q.data.synced) : []))
+  const q = createQ(() => lyricsQuery(trackId()))
+  const data = () => (q.data?.of === trackId() ? q.data : undefined)
+  const loading = createMemo(() => !data() && !q.isError)
+  const lines = createMemo(() => {
+    const synced = data()?.synced
+    return synced ? parseLrc(synced) : []
+  })
   const current = createMemo(() => activeLine(lines(), scrubTarget() ?? player.position))
   const scrubbing = () => scrubTarget() !== null
 
@@ -42,6 +61,39 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
     const top = el ? el.offsetTop - box.clientHeight * 0.38 : 0
     void scrollGlide(box, { top }, smooth ? DUR.scroll : 0)
   }
+
+  // 곡이 넘어가면 앞 곡 가사는 밀려 나가고, 새 가사는 다 왔을 때 반대쪽에서 들어온다. 그사이 빈자리는 투명하게 둔다
+  let entering: ReturnType<typeof setTimeout> | undefined
+  const enter = () => {
+    clearTimeout(entering)
+    entering = undefined
+    if (box && !turnIn(box, turn().dir, LYRICS_TURN)) box.style.opacity = ''
+  }
+  createComputed(
+    on(
+      trackId,
+      () => {
+        clearTimeout(entering)
+        entering = undefined
+        if (!box || !turnOut(box, turn().dir, LYRICS_TURN)) return
+        box.style.opacity = '0'
+        entering = setTimeout(enter, LYRICS_WAIT)
+      },
+      { defer: true },
+    ),
+  )
+  createEffect(
+    on(
+      [trackId, loading],
+      ([, wait], prev) => {
+        if (wait) return
+        if (entering) enter()
+        else if (prev?.[1]) play(box, { opacity: [0, 1] }) // '불러오는 중' 자리에 늦게 온 가사
+      },
+      { defer: true },
+    ),
+  )
+  onCleanup(() => clearTimeout(entering))
 
   const onUserScroll = () => {
     userScrolling = true
@@ -97,12 +149,12 @@ export function Lyrics(p: { class?: string; big?: boolean }) {
       data-testid="lyrics"
     >
       <Show when={trackId() !== undefined} fallback={<Empty text="재생 중인 곡이 없어요" />}>
-        <Show when={!q.isPending} fallback={<Empty text="가사 불러오는 중…" />}>
+        <Show when={!loading()} fallback={<Empty text="가사 불러오는 중…" />}>
           <Show
             when={lines().length > 0}
             fallback={
-              <Show when={q.data?.plain} fallback={<Empty text={q.data?.instrumental ? '연주곡이에요' : '가사를 찾지 못했어요'} />}>
-                <p class={`whitespace-pre-line py-6 leading-relaxed text-dim ${p.big ? 'text-xl font-semibold' : 'text-[15px]'}`}>{q.data!.plain}</p>
+              <Show when={data()?.plain} fallback={<Empty text={data()?.instrumental ? '연주곡이에요' : '가사를 찾지 못했어요'} />}>
+                <p class={`whitespace-pre-line py-6 leading-relaxed text-dim ${p.big ? 'text-xl font-semibold' : 'text-[15px]'}`}>{data()!.plain}</p>
               </Show>
             }
           >

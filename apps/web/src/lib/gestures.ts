@@ -485,9 +485,12 @@ export function swipe(el: HTMLElement, on: { left?: () => void; right?: () => vo
     follow.style.transform = Math.abs(x) > 0.01 ? `translateX(${x}px)` : ''
     follow.style.opacity = fade > 0.001 ? String(1 - fade) : ''
   }
+  /** 곡을 넘긴 카드가 들어오는 동안: 안의 아트·글자는 따로 움직이지 않고 바로 새 곡으로 (옛 아트가 반대쪽에서 따라 들어오지 않게) */
+  const swiping = (on: boolean) => follow?.toggleAttribute('data-swiping', on)
   const flush = () => {
     anim?.stop()
     anim = null
+    swiping(false)
     const fn = pending
     pending = null
     fn?.()
@@ -545,27 +548,37 @@ export function swipe(el: HTMLElement, on: { left?: () => void; right?: () => vo
         if (go && follow && !reduced() && !document.hidden) {
           const w = follow.offsetWidth || 300
           const dir = Math.sign(dx)
-          const out = dir * w * 0.45
+          // 놓은 자리에서부터 흐려진다 (멀리 끌다 놓아도 한 프레임에 사라지지 않게 조금은 더 간다)
+          const out = dir * Math.max(w * 0.45, Math.abs(at) + w * 0.2)
+          const gone = (x: number) => Math.min(1, Math.max(0, (Math.abs(x) - Math.abs(at)) / (Math.abs(out) - Math.abs(at))))
           pending = fn!
-          anim = springTo(at, out, {
-            response: 0.22,
-            bounce: 0,
-            velocity: v * 1000,
-            eps: 1,
-            onUpdate: (x) => paint(x, Math.min(1, Math.abs(x) / Math.abs(out))),
-          })
-          void anim.done.then((ok) => {
-            if (!ok) return
-            pending?.()
+          // 거의 다 나가면 바로 곡을 바꾸고 들어오기 시작한다 (스프링이 다 설 때까지 기다리면 그동안 빈자리가 보인다)
+          const enter = () => {
+            if (!pending) return
+            anim?.stop()
+            const change = pending
             pending = null
+            swiping(true)
+            change()
             const from = -dir * w * 0.3
             anim = springTo(from, 0, {
               ...SPRING.snap,
               eps: 0.5,
               onUpdate: (x) => paint(x, Math.min(1, Math.abs(x) / Math.abs(from)) * 0.9),
             })
-            void anim.done.then(() => (anim = null))
+            void anim.done.then((ok) => ok && ((anim = null), swiping(false)))
+          }
+          anim = springTo(at, out, {
+            response: 0.22,
+            bounce: 0,
+            velocity: v * 1000,
+            eps: 1,
+            onUpdate: (x) => {
+              paint(x, gone(x))
+              if (gone(x) > 0.88) queueMicrotask(enter) // 프레임 함수가 끝난 뒤에 멈춘다
+            },
           })
+          void anim.done.then((ok) => ok && enter())
         } else {
           if (go) fn!()
           anim = springTo(at, 0, { ...SPRING.snap, velocity: v * 1000, eps: 0.5, onUpdate: (x) => paint(x) })
