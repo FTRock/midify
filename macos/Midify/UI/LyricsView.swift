@@ -8,11 +8,31 @@ import SwiftUI
 /// - 일반 가사는 따라갈 줄이 없으니 사용자가 둔 위치 그대로 (곡이 바뀔 때만 맨 위로)
 /// - 재생 위치 막대를 끄는 중이면 놓을 자리의 줄로 바로 따라가고(강조색), 손으로 스크롤해 둔 건 버린다.
 ///   보이는 동안 줄 시각을 store에 알려 막대가 그 줄에 붙게 한다 (웹 player/scrub.ts)
+/// 곡이 넘어가면 앞 곡 가사는 밀려 나가고 새 가사가 들어온다 (TurnStack, 크게 보기의 아트 · 제목과 같은 방향)
 struct LyricsView: View {
     @Environment(AppStore.self) private var store
     var big = false
+    @State private var tracker = TurnTracker()
+
+    var body: some View {
+        let id = store.engine.currentItem?.trackId
+        TurnStack(id: id ?? -1, value: id, dir: tracker.update(store.engine), shape: .text) { id, live in
+            LyricsPane(trackId: id, live: live, big: big)
+        }
+    }
+}
+
+/// 한 곡의 가사
+struct LyricsPane: View {
+    @Environment(AppStore.self) private var store
+    let trackId: Int?
+    /// 지금 곡인지. 아니면 (넘어가며 사라지는 중) 마지막 모습 그대로 멈춘다
+    let live: Bool
+    let big: Bool
     @State private var lyrics: Lyrics?
-    @State private var loading = false
+    @State private var loading: Bool
+    /// 새 가사가 늦다: 이때부터 '불러오는 중'을 보여 준다 (금방 오면 번쩍이지 않게)
+    @State private var slow = false
     @State private var userScrolling = false
     @State private var resume: Task<Void, Never>?
     /// store.lyricTimes에 등록하는 열쇠 (가사 화면이 둘 떠 있을 수 있다: 오른쪽 패널, 크게 보기)
@@ -20,12 +40,27 @@ struct LyricsView: View {
     /// 읽어 둔 싱크 가사 (막대를 끄는 동안 화면이 자주 다시 그려져도 LRC를 매번 다시 읽지 않게)
     @State private var parsed = ParsedLrc()
 
-    private var trackId: Int? { store.engine.currentItem?.trackId }
+    init(trackId: Int?, live: Bool, big: Bool) {
+        self.trackId = trackId
+        self.live = live
+        self.big = big
+        let hit = trackId.flatMap { ResponseCache.values["lyrics:\($0)"] as? Lyrics }
+        _lyrics = State(initialValue: hit)
+        _loading = State(initialValue: trackId != nil && hit == nil)
+    }
+
+    /// 받아 둔 게 있으면 그걸로, 없으면 받아서 넣어 둔다
+    static func load(_ id: Int) async -> Lyrics? {
+        if let c = ResponseCache.values["lyrics:\(id)"] as? Lyrics { return c }
+        let l = try? await APIClient.current.lyrics(id)
+        if let l { ResponseCache.values["lyrics:\(id)"] = l }
+        return l
+    }
 
     var body: some View {
         let lines = parsed.lines(lyrics?.synced)
-        let scrubbing = store.scrubTarget != nil
-        let current = activeLine(lines, store.scrubTarget ?? store.engine.position)
+        let scrubbing = live && store.scrubTarget != nil
+        let current = live ? parsed.hold(activeLine(lines, store.scrubTarget ?? store.engine.position)) : parsed.held
         ScrollViewReader { proxy in
             ScrollView {
                 Group {
@@ -50,6 +85,8 @@ struct LyricsView: View {
                     }
                 }
                 .id("top")
+                .opacity(loading && !slow ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: loading)
             }
             .scrollIndicators(.never)
             .onScrollPhaseChange { _, phase in
@@ -83,26 +120,26 @@ struct LyricsView: View {
                 store.lyricTimes[sourceId] = lines.map(\.time)
                 follow(proxy, current: current, lines: lines, animated: false)
             }
-            .task(id: trackId) {
-                // 곡이 바뀜: 이전 곡에서 한 스크롤은 의미 없음 → 맨 위, 새로 불러오기
-                userScrolling = false
+            .onChange(of: live) { _, on in
+                guard !on else { return }
                 resume?.cancel()
-                lyrics = nil
-                proxy.scrollTo("top", anchor: .top)
-                guard let id = trackId else { return }
-                if let c = ResponseCache.values["lyrics:\(id)"] as? Lyrics {
-                    lyrics = c
-                } else {
-                    loading = true
-                    let l = try? await APIClient.current.lyrics(id)
-                    guard !Task.isCancelled else { return }
-                    loading = false
-                    lyrics = l
-                    if let l { ResponseCache.values["lyrics:\(id)"] = l }
+                store.lyricTimes[sourceId] = nil
+            }
+            .task {
+                guard let id = trackId, lyrics == nil else { return }
+                let late = Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !Task.isCancelled { slow = true }
                 }
+                let l = await Self.load(id)
+                late.cancel()
+                guard !Task.isCancelled else { return }
+                lyrics = l
+                loading = false
                 try? await Task.sleep(for: .milliseconds(50)) // 줄이 그려진 뒤
-                let l = parsed.lines(lyrics?.synced)
-                follow(proxy, current: activeLine(l, store.engine.position), lines: l, animated: false)
+                guard live else { return }
+                let lines = parsed.lines(lyrics?.synced)
+                follow(proxy, current: activeLine(lines, store.engine.position), lines: lines, animated: false)
             }
         }
         .accessibilityIdentifier("lyrics")
@@ -131,6 +168,12 @@ struct LyricsView: View {
 private final class ParsedLrc {
     private var key: String?
     private var cached: [LyricLine] = []
+    /// 마지막으로 그린 지금 줄 (넘어가며 사라지는 동안 그대로)
+    private(set) var held = -1
+    func hold(_ line: Int) -> Int {
+        held = line
+        return line
+    }
     func lines(_ lrc: String?) -> [LyricLine] {
         guard let lrc else { return [] }
         if lrc != key {

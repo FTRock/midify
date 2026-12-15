@@ -77,7 +77,7 @@ struct NowPlayingCard: View {
         if let item = e.currentItem {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Artwork(item.artworkUrl, size: 200, radius: 8)
+                    Artwork(item.artworkUrl, size: 200, radius: 8, fade: true)
                         .frame(width: 44, height: 44)
                         .overlay(alignment: .bottomTrailing) {
                             if e.isPlaying && !e.waiting {
@@ -105,7 +105,7 @@ struct NowPlayingCard: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12).fill(Theme.raise)
                     // 앨범 아트 색이 은은하게 번지는 배경
-                    Artwork(item.artworkUrl, size: 100, radius: 12).blur(radius: 24).opacity(0.25)
+                    Artwork(item.artworkUrl, size: 100, radius: 12, fade: true).blur(radius: 24).opacity(0.25)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             )

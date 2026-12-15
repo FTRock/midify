@@ -70,6 +70,8 @@ final class PlayerEngine {
         return q.queueIndexOf(trackId: item.trackId, hint: indexHint) ?? -1
     }
     var currentQueueIndex: Int? { currentIndex >= 0 ? currentIndex : nil }
+    /// 큐에서 지금 곡 다음 곡 (곡이 바뀔 때 바로 뜨게 아트 · 가사를 미리 받는 데)
+    var nextItem: QueueItem? { currentIndex >= 0 ? latest?.items[safe: currentIndex + 1] : nil }
     /// 기다리는 곡의 서버 준비 단계 (pending · matching · downloading · processing) — 배달 현황처럼 보여준다
     var preparingStatus: String? {
         guard waiting, let q = latest, indexHint >= 0 else { return nil }

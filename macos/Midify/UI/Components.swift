@@ -73,15 +73,23 @@ func artworkURL(_ s: String?, size: Int?) -> URL? {
     return URL(string: s.replacingOccurrences(of: #"/\d+x\d+bb\.jpg$"#, with: "/\(size)x\(size)bb.jpg", options: .regularExpression))
 }
 
-/// 앨범 아트. 없거나 실패하면 차분한 자리표시
+/// 앨범 아트. 없거나 실패하면 차분한 자리표시.
+/// fade (지금 곡을 보여 주는 자리: 하단 막대 · 사이드바 카드): 그림이 바뀌면 새 그림을 다 받은 뒤 옛 그림을 덮으며 또렷해진다
+/// (받는 동안 빈칸이 번쩍이지 않게. 웹 Artwork.tsx의 fade와 같다)
 struct Artwork: View {
     let url: URL?
     var radius: CGFloat = 6
+    var fade = false
     @State private var image: NSImage?
+    /// 그림을 바꿀 때마다 하나씩 (fade의 층 이름)
+    @State private var serial = 0
+    /// fade: 새 그림을 이만큼 기다리고, 그래도 안 오면 자리표시로 (느린 망에서 옛 곡 아트가 오래 남지 않게)
+    private static let patience = 1.8
 
-    init(_ s: String?, size: Int? = nil, radius: CGFloat = 6) {
+    init(_ s: String?, size: Int? = nil, radius: CGFloat = 6, fade: Bool = false) {
         url = artworkURL(s, size: size)
         self.radius = radius
+        self.fade = fade
         _image = State(initialValue: url.flatMap { ImageLoader.shared.cached($0) })
     }
 
@@ -89,22 +97,44 @@ struct Artwork: View {
         Rectangle()
             .fill(Theme.raise)
             .overlay {
-                if let image {
-                    Image(nsImage: image).resizable().scaledToFill()
+                if fade {
+                    TurnStack(id: serial, value: image, dir: 1, shape: .cover) { img, _ in picture(img) }
                 } else {
-                    Image(systemName: "opticaldisc").font(.system(size: 18, weight: .light)).foregroundStyle(Theme.faint)
+                    picture(image)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .task(id: url) {
-                guard let url else { image = nil; return }
-                if let c = ImageLoader.shared.cached(url) { image = c; return }
-                image = nil // 받는 동안 이전 곡 아트를 띄워 두지 않게
-                let img = await ImageLoader.shared.load(url)
+                guard let url else { show(nil); return }
+                if let c = ImageLoader.shared.cached(url) { show(c); return }
+                if !fade { image = nil } // 받는 동안 이전 곡 아트를 띄워 두지 않게
+                let late = fade ? Task {
+                    try? await Task.sleep(for: .seconds(Self.patience))
+                    if !Task.isCancelled { show(nil) }
+                } : nil
+                let img = await withTaskCancellationHandler { await ImageLoader.shared.load(url) } onCancel: { late?.cancel() }
+                late?.cancel()
                 // 곡이 빨리 바뀌면 늦게 끝난 이전 다운로드가 새 아트를 덮어쓰던 문제 (취소돼도 공유 다운로드는 끝까지 돈다)
                 guard !Task.isCancelled else { return }
-                image = img
+                show(img)
             }
+    }
+
+    private func show(_ next: NSImage?) {
+        guard next !== image else { return }
+        image = next
+        serial += 1
+    }
+
+    @ViewBuilder private func picture(_ img: NSImage?) -> some View {
+        if let img {
+            Image(nsImage: img).resizable().scaledToFill()
+        } else {
+            ZStack {
+                Theme.raise // 덮으며 바뀔 때 밑의 옛 그림이 비치지 않게
+                Image(systemName: "opticaldisc").font(.system(size: 18, weight: .light)).foregroundStyle(Theme.faint)
+            }
+        }
     }
 }
 

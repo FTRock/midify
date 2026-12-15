@@ -228,25 +228,28 @@ struct Subline: View {
     var size: CGFloat = 13
     /// 아티스트 이름을 누르면 아티스트 화면으로 (창 안에서만. 메뉴바 창은 글자만)
     var linked = false
+    /// 넘어가며 사라지는 중인 앞 곡 (크게 보기). 있으면 지금 곡 대신 이 곡으로 그린다
+    var leaving: QueueItem? = nil
     var body: some View {
         let e = store.engine
-        if e.waiting {
+        let current = leaving ?? e.currentItem
+        if e.waiting, leaving == nil {
             HStack(spacing: 4) {
                 ProgressView().controlSize(.mini).tint(Theme.accent)
                 Text("곡을 준비하는 중")
             }
             .font(.pd(size)).foregroundStyle(Theme.accent)
-        } else if let item = e.currentItem, item.isYoutube {
+        } else if let item = current, item.isYoutube {
             // YouTube 곡: 아티스트 화면이 없다 → 뱃지 + 글자
             HStack(spacing: 6) {
                 YoutubeBadge()
                 Text(item.artist).font(.pd(size)).foregroundStyle(Theme.dim).lineLimit(1)
             }
-        } else if linked, let item = e.currentItem {
+        } else if linked, let item = current {
             ArtistLink(item.artist, color: Theme.dim) { Task { await store.openArtist(item.itunesId) } }
                 .font(.pd(size)).lineLimit(1)
         } else {
-            Text(e.currentItem?.artist ?? "").font(.pd(size)).foregroundStyle(Theme.dim).lineLimit(1)
+            Text(current?.artist ?? "").font(.pd(size)).foregroundStyle(Theme.dim).lineLimit(1)
         }
     }
 }
@@ -312,7 +315,7 @@ struct PlayerBar: View {
             // 왼쪽: 지금 곡
             HStack(spacing: 12) {
                 if let item = e.currentItem {
-                    Button { store.showNow = true } label: { Artwork(item.artworkUrl, size: 200).frame(width: 56, height: 56) }
+                    Button { store.showNow = true } label: { Artwork(item.artworkUrl, size: 200, fade: true).frame(width: 56, height: 56) }
                         .buttonStyle(.plain).help("재생 화면 열기")
                         .accessibilityLabel("재생 화면 열기")
                     VStack(alignment: .leading, spacing: 2) {
@@ -355,5 +358,12 @@ struct PlayerBar: View {
         .frame(height: 84)
         .background(Theme.panel.opacity(0.95))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .task(id: e.nextItem?.trackId) {
+            // 다음 곡의 작은 아트를 미리 (여기 · 사이드바 카드 200, 카드 배경 100): 곡이 바뀌는 순간 바로 이어지게
+            for size in [200, 100] {
+                guard !Task.isCancelled, let url = artworkURL(e.nextItem?.artworkUrl, size: size) else { return }
+                _ = await ImageLoader.shared.load(url)
+            }
+        }
     }
 }
