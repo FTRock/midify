@@ -10,7 +10,7 @@ import type { TrackSummary } from '@midify/server'
 import { createSignal } from 'solid-js'
 import { api, ApiError, unwrap } from '../api.ts'
 import { offline, onNetChange } from '../net.ts'
-import { toast } from '../ui.ts'
+import { toast, toastError } from '../ui.ts'
 import {
   ART_CACHE,
   deleteAudio,
@@ -41,6 +41,17 @@ let listsAgain = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let quotaWarned = false
 
+/** 방금 '오프라인 저장'을 누른 곡 (곡 키 → 제목): 다 받거나 못 받으면 그때 알린다 */
+const telling = new Map<number, string>()
+export const tellWhenSaved = (itunesId: number, title: string) => void telling.set(itunesId, title)
+export const stopTelling = (itunesId: number) => void telling.delete(itunesId)
+function tell(itunesId: number, say: (title: string) => void) {
+  const title = telling.get(itunesId)
+  if (title === undefined) return
+  telling.delete(itunesId)
+  say(title)
+}
+
 /** 맞추기를 시작 (돌고 있으면 끝나고 한 번 더). lists: 목록 사본도 서버에서 새로 */
 export function kick(opts: { lists?: boolean } = {}) {
   if (opts.lists) listsAgain = true
@@ -64,6 +75,8 @@ async function run() {
   } catch (e) {
     // 네트워크가 끊김 등: 다시 붙으면 net이 kick 한다
     if (!(e instanceof TypeError)) console.warn('[offline] sync', e)
+    // 끊긴 게 아니면 기다리던 곡은 못 받았다고 알린다 (저장 예약은 남아 나중에 다시 받는다)
+    if (!offline()) for (const k of [...telling.keys()]) tell(k, (title) => toastError(e, `'${title}' 저장하지 못했어요`))
   } finally {
     running = false
     setBusy(false)
@@ -159,6 +172,7 @@ async function step(forceLists: boolean) {
     for (const s of states) {
       if (s.status === 'failed') {
         update((x) => void (x.failed[s.itunesId] = { message: s.error ?? '받지 못했어요', at: Date.now() }))
+        tell(s.itunesId, (title) => toastError('곡을 가져오지 못했어요', `'${title}' 저장하지 못했어요`))
         continue
       }
       if (s.status !== 'ready') {
@@ -167,7 +181,11 @@ async function step(forceLists: boolean) {
       }
       const got = await download(s)
       if (got === 'pending') pendingHere++
-      if (got === 'quota') return
+      if (got === 'ok') tell(s.itunesId, (title) => toast(`이 기기에 저장했어요: ${title}`))
+      if (got === 'quota') {
+        for (const k of [...telling.keys()]) tell(k, (title) => toastError('기기 저장 공간이 부족해요', `'${title}' 저장하지 못했어요`))
+        return
+      }
     }
     // 이 묶음에 서버가 아직 받는 곡이 있으면: 다음 묶음을 더 쌓지 말고 기다렸다가 다시
     if (pendingHere) {
@@ -191,8 +209,8 @@ async function download(s: TrackSummary & { trackId: number; rev: number; loudne
     await putAudio(s.trackId, blob)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'QuotaExceededError') {
-      if (!quotaWarned) toast('기기 저장 공간이 부족해서 더 저장하지 못했어요', { tone: 'error' })
-      quotaWarned = true
+      if (!quotaWarned && !telling.size) toast('기기 저장 공간이 부족해서 더 저장하지 못했어요', { tone: 'error' })
+      quotaWarned ||= !telling.size
       return 'quota'
     }
     throw e

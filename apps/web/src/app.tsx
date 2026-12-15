@@ -6,7 +6,7 @@ import X from 'lucide-solid/icons/x'
 import { createEffect, createRoot, createSignal, For, Match, on, Show, Switch } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Lyrics } from './components/Lyrics.tsx'
-import { MenuHost } from './components/Menu.tsx'
+import { MenuHost, menuOpen } from './components/Menu.tsx'
 import { Sidebar, TabBar } from './components/Nav.tsx'
 import { DialogHost, Toaster } from './components/Overlays.tsx'
 import { MiniPlayer, PlayerBar } from './components/PlayerBar.tsx'
@@ -169,7 +169,7 @@ function Root() {
       <TabBar inert={covered()} />
       <NowLayer />
       <MenuHost />
-      <Toaster />
+      <Toaster top={covered() || menuOpen()} />
       <DialogHost />
       <ShortcutHelp />
     </div>

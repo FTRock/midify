@@ -337,7 +337,11 @@ export function PresenceList(p: { children: JSX.Element; enter?: MotionKeyframes
   const els = createListTransition(resolveElements(() => p.children).toArray, {
     exitMethod: 'keep-index',
     onChange({ added, removed, finishRemoved }) {
-      for (const el of added) play(el, p.enter ?? { opacity: [0, 1], y: [10, 0] })
+      // 이 콜백은 새 요소가 화면에 붙기 전에 불린다. 붙기 전에 움직이기 시작하면 첫 모습(투명)에 멈춰 끝까지 안 보인다
+      // (2026-12: 크로미움에서 토스트가 줄곧 투명했다) → 붙은 뒤에
+      queueMicrotask(() => {
+        for (const el of added) play(el, p.enter ?? { opacity: [0, 1], y: [10, 0] })
+      })
       for (const el of removed) {
         if (el instanceof HTMLElement) {
           el.inert = true

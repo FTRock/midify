@@ -49,7 +49,7 @@ export function trackMenu(t: Track, extra: MenuItem[] = []): MenuItem[] {
         ...playlists().map((pl) => ({ label: pl.name, hint: `${pl.count}곡`, run: () => void addToPlaylist(pl, [t.itunesId]) })),
       ],
     },
-    { label: isLiked(t.itunesId) ? '좋아요 취소' : '좋아요', icon: Heart, run: () => void toggleLike(t.itunesId) },
+    { label: isLiked(t.itunesId) ? '좋아요 취소' : '좋아요', icon: Heart, run: () => void toggleLike(t.itunesId, { tell: true }) },
     // 오프라인 저장: 한 곡씩. 좋아요·플레이리스트 저장으로 이미 받아 둔 곡은 그쪽에서 끈다
     ...(singlePinned(t.itunesId) || !isSaved(t.itunesId)
       ? [{ label: singlePinned(t.itunesId) ? '오프라인 저장 해제' : '오프라인 저장', icon: CircleArrowDown, run: () => toggleSaveTrack({ ...t, trackId: t.trackId ?? null }) }]
@@ -92,7 +92,8 @@ export function QueueAddButton(p: { itunesId: number; title: string; class?: str
       onClick={(e) => {
         e.stopPropagation()
         const btn = e.currentTarget
-        void enqueue([p.itunesId], 'append').then(() => {
+        void enqueue([p.itunesId], 'append').then((ok) => {
+          if (!ok) return // 못 넣었다고 이미 알렸다
           setDone(true)
           bump(btn.firstElementChild) // 방금 바뀐 체크
           clearTimeout(h)

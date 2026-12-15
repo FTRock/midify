@@ -2,7 +2,7 @@
 import { askConfirm, toast } from '../ui.ts'
 import { offline } from '../net.ts'
 import { clearAll, isSaved, lite, offlineData, playlistPinned, singlePinned, type TrackLite, update, wanted } from './store.ts'
-import { askPersist, kick } from './sync.ts'
+import { askPersist, kick, stopTelling, tellWhenSaved } from './sync.ts'
 
 const started = () => {
   askPersist()
@@ -13,15 +13,22 @@ const started = () => {
 export function toggleSaveTrack(t: TrackLite) {
   if (singlePinned(t.itunesId)) {
     update((d) => void (d.singles = d.singles.filter((x) => x.itunesId !== t.itunesId)))
+    stopTelling(t.itunesId)
     kick()
     // 좋아요·플레이리스트로도 저장된 곡이면 남는다
     toast(wanted().has(t.itunesId) ? '한 곡 저장은 풀었어요 (목록 저장으로 남아 있어요)' : '오프라인 저장을 풀었어요')
     return
   }
-  update((d) => void d.singles.push(lite(t)))
+  update((d) => {
+    d.singles.push(lite(t))
+    delete d.failed[t.itunesId] // 전에 못 받은 곡이어도 직접 눌렀으면 지금 다시 해 본다
+  })
   started()
+  // 받는 데 시간이 걸린다: 지금은 시작했다고만, 다 받으면 (또는 못 받으면) sync.ts가 알린다
+  const saved = isSaved(t.itunesId)
+  if (!saved) tellWhenSaved(t.itunesId, t.title)
   kick()
-  if (!offline()) toast(isSaved(t.itunesId) ? '이미 저장돼 있어요' : `오프라인 저장: ${t.title}`)
+  if (!offline()) toast(saved ? '이미 저장돼 있어요' : `저장하는 중: ${t.title}`)
 }
 
 /** 좋아요한 곡 전체 저장 켜기/끄기 */

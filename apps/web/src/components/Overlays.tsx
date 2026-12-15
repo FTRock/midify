@@ -3,7 +3,7 @@ import { For, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { Motion } from 'solid-motionone'
 import { fx, PresenceList, Reveal } from '../lib/motion.ts'
-import { dialog, setDialog, toasts } from '../lib/ui.ts'
+import { dialog, setDialog, type Toast, toasts } from '../lib/ui.ts'
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
@@ -39,25 +39,36 @@ export function useModal(el: HTMLElement, onClose: () => void, initial?: () => H
   })
 }
 
-export function Toaster() {
-  // 읽어 주는 영역은 처음부터 있어야 화면 읽기 프로그램이 새 토스트를 읽는다 (오류는 바로 끼어들어 읽게 alert)
+/**
+ * 토스트. 휴대폰은 미니 플레이어·탭 바 위, 데스크톱은 하단 플레이어 위에 뜬다.
+ * top: 휴대폰에서 화면 아래를 크게 보기·메뉴 시트가 쓰는 중 → 그 버튼들을 가리지 않게 위쪽에
+ */
+export function Toaster(p: { top?: boolean }) {
+  const of = (tone: Toast['tone']) => toasts.filter((t) => t.tone === tone)
   return (
     <Portal>
+      {/* 읽어 주는 자리는 보이는 토스트와 따로, 처음부터 둔다 (나중에 생기면 화면 읽기 프로그램이 첫 알림을 놓친다).
+          오류는 하던 말을 끊고(alert), 나머지는 기다렸다가(status) 읽는다 */}
+      <div class="sr-only" role="status" data-testid="toast-status">
+        <For each={of('info')}>{(t) => <p>{t.text}</p>}</For>
+      </div>
+      <div class="sr-only" role="alert" data-testid="toast-alert">
+        <For each={of('error')}>{(t) => <p>{t.text}</p>}</For>
+      </div>
       <div
-        class="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+132px)] z-[70] flex flex-col items-center gap-2 px-4 md:bottom-28"
-        role="status"
-        aria-live="polite"
+        class={`pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4 md:top-auto md:bottom-28 ${p.top ? 'top-[calc(var(--safe-top)+60px)]' : 'bottom-[calc(env(safe-area-inset-bottom)+132px)]'}`}
+        data-testid="toasts"
       >
         <PresenceList>
           <For each={toasts}>
             {(t) => (
+              // 누를 게 있는 토스트(되돌리기)만 터치를 받는다: 나머지는 밑의 화면이 그대로 눌린다
               <div
-                class={`pointer-events-auto flex max-w-md items-center gap-3 rounded-full px-4 py-2.5 text-sm font-medium shadow-xl shadow-black/40 ${t.tone === 'error' ? 'bg-red-500 text-white' : 'bg-fg text-bg'}`}
-                role={t.tone === 'error' ? 'alert' : undefined}
+                class={`flex max-w-md items-center gap-3 rounded-[22px] px-4 py-2.5 text-sm font-medium shadow-xl shadow-black/40 ${t.action ? 'pointer-events-auto' : ''} ${t.tone === 'error' ? 'bg-red-500 text-white' : 'bg-fg text-bg'}`}
               >
-                <span class="min-w-0 truncate">{t.text}</span>
+                <span class="line-clamp-2 min-w-0 break-words break-keep">{t.text}</span>
                 <Show when={t.action}>
-                  <button class="shrink-0 font-semibold underline" onClick={() => t.action!.run()}>
+                  <button class="relative shrink-0 font-semibold underline after:absolute after:-inset-3" onClick={() => t.action!.run()}>
                     {t.action!.label}
                   </button>
                 </Show>

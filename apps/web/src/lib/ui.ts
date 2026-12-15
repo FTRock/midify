@@ -29,7 +29,7 @@ export const dismissToast = (id: number) => setToasts((l) => l.filter((t) => t.i
 let lastUndo: { run: () => Promise<unknown> | void; until: number; toast: number } | null = null
 const UNDO_MS = 6000
 
-/** 빼기·비우기처럼 되돌릴 수 있는 동작을 알린다 */
+/** 빼기·비우기처럼 되돌릴 수 있는 동작을 알린다. undo가 실패하면 던진다 (못 되돌렸다고 알린다) */
 export function undoable(text: string, undo: () => Promise<unknown> | void) {
   if (lastUndo) dismissToast(lastUndo.toast)
   const entry = { run: undo, until: Date.now() + UNDO_MS, toast: 0 }
@@ -41,8 +41,12 @@ async function runUndo(entry: NonNullable<typeof lastUndo>) {
   if (lastUndo !== entry) return
   lastUndo = null
   dismissToast(entry.toast)
-  await entry.run()
-  announce('되돌렸어요')
+  try {
+    await entry.run()
+    toast('되돌렸어요')
+  } catch (e) {
+    toastError(e, '되돌리지 못했어요')
+  }
 }
 
 /** 키보드 되돌리기: 6초 안에 한 동작만 */
@@ -62,8 +66,19 @@ export function announce(text: string) {
   queueMicrotask(() => setAnnouncement(text))
 }
 
-export const toastError = (e: unknown, prefix = '') =>
-  toast(`${prefix}${e instanceof Error ? e.message : String(e)}`, { tone: 'error' })
+/**
+ * 실패 이유를 사람이 읽을 한 줄로. 서버가 준 설명은 그대로, 끊김(브라우저마다 다른 영어 문장)·빈 응답·앞단의 HTML 오류 화면은
+ * 우리말로 바꾼다
+ */
+export function reasonOf(e: unknown): string {
+  const msg = (e instanceof Error ? e.message : String(e ?? '')).trim()
+  if (e instanceof TypeError || /^(failed to fetch|load failed|fetch failed|networkerror|network error)/i.test(msg)) return '서버에 연결하지 못했어요'
+  if (!msg || /^HTTP \d+$/.test(msg) || msg.startsWith('<') || msg.length > 160) return '서버에서 문제가 생겼어요'
+  return msg
+}
+
+/** 실패를 알린다: '무엇을 못 했는지: 이유'. what은 온전한 문장으로 ('추가하지 못했어요'), 이유(e)는 오류거나 문장. 잇는 건 여기서만 */
+export const toastError = (e: unknown, what?: string) => toast(what ? `${what}: ${reasonOf(e)}` : reasonOf(e), { tone: 'error' })
 
 // ---------------------------------------------------------------- 대화상자
 

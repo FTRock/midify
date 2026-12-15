@@ -375,8 +375,20 @@ export function installTabSwipe(opts: {
 }
 
 /**
+ * 길게 눌러 메뉴를 연 손가락이 아직 닿아 있는 동안 오는 contextmenu를 어디로 오든 먹는다 (window에서 먼저).
+ * 안드로이드는 자기 길게 누르기 시간(기기 설정 + 0.1초, 기본 0.5초쯤)에 contextmenu를 보내는데, 누르기 시작한 요소가 아니라
+ * 그 순간 손가락 밑에 있는 요소로 보낸다. 우리 메뉴가 먼저 열렸으면 그게 방금 깔린 메뉴의 뒤 배경이라, 배경의 '우클릭하면 닫기'
+ * (components/Menu.tsx)가 시트를 열자마자 닫았다 (2026-12, 크로미움의 터치 길게 누르기로 재현)
+ */
+function guardMenu() {
+  const eat = (e: Event) => (e.preventDefault(), e.stopPropagation())
+  window.addEventListener('contextmenu', eat, true)
+  return () => window.removeEventListener('contextmenu', eat, true)
+}
+
+/**
  * 길게 누르기 (아이폰은 contextmenu 이벤트가 없다). 손가락을 떼도 누른 것(재생)으로 치지 않고,
- * 안드로이드·데스크톱의 contextmenu가 같은 메뉴를 한 번 더 열지 않게 막는다.
+ * 안드로이드의 contextmenu가 같은 메뉴를 한 번 더 열거나 연 메뉴를 닫지 않게 막는다 (guardMenu).
  * 누르고 있는 동안 그 줄이 살짝 눌려 작아지고(iOS 길게 누르기처럼), 메뉴가 열리는 순간 톡 튀며 제 크기로 돌아온다.
  * 크기는 transform이 아니라 CSS scale 속성으로 (목록 순서 바꾸기·FLIP이 transform을 쥔다). 인라인 transition도 쓰지 않는다
  * (순서 바꾸기가 행의 style.transition을 쓴다): Web Animations로 움직이고, 끝나면 아무것도 남기지 않는다
@@ -388,6 +400,14 @@ export function longPress(el: HTMLElement, fire: () => void, ms = 450) {
   let sy = 0
   /** 길게 눌러 메뉴를 열었음 → 이번 손가락의 click(재생)·contextmenu는 먹는다 */
   let armed = false
+  let unguard: (() => void) | null = null
+  let disarmTimer: ReturnType<typeof setTimeout> | undefined
+  const disarm = () => {
+    clearTimeout(disarmTimer)
+    armed = false
+    unguard?.()
+    unguard = null
+  }
   let pressing: Animation | null = null
   const press = (on: 'in' | 'out' | 'pop') => {
     if (reduced() || typeof el.animate !== 'function') return
@@ -421,7 +441,7 @@ export function longPress(el: HTMLElement, fire: () => void, ms = 450) {
     'touchstart',
     (e) => {
       cancel()
-      armed = false
+      disarm()
       const t = e.touches[0]
       if (e.touches.length !== 1 || !t) return
       sx = t.clientX
@@ -430,6 +450,7 @@ export function longPress(el: HTMLElement, fire: () => void, ms = 450) {
       timer = setTimeout(() => {
         timer = undefined
         armed = true
+        unguard = guardMenu()
         navigator.vibrate?.(8)
         press('pop')
         fire()
@@ -445,21 +466,26 @@ export function longPress(el: HTMLElement, fire: () => void, ms = 450) {
     },
     { passive: true },
   )
-  el.addEventListener('touchcancel', cancel, { passive: true })
+  /** 손가락이 떨어졌다: 뒤늦게 오는 click·contextmenu까지 잠깐 더 먹고 푼다 */
+  const disarmSoon = () => {
+    clearTimeout(disarmTimer)
+    disarmTimer = setTimeout(disarm, 600)
+  }
+  el.addEventListener('touchcancel', () => (cancel(), armed && disarmSoon()), { passive: true })
   el.addEventListener(
     'touchend',
     (e) => {
       cancel()
       if (!armed) return
       e.preventDefault() // 뗄 때 click이 생기지 않게
-      setTimeout(() => (armed = false), 600)
+      disarmSoon()
     },
     { passive: false },
   )
-  // 그래도 생긴 click, 안드로이드가 뒤따라 보내는 contextmenu는 여기서 끊는다 (Solid는 document에서 받으므로 전파만 막으면 된다).
-  // 우리 타이머보다 contextmenu가 먼저 오면 그쪽(onContextMenu)이 메뉴를 연다
-  el.addEventListener('click', (e) => armed && (e.preventDefault(), e.stopPropagation(), (armed = false)), true)
-  el.addEventListener('contextmenu', (e) => (armed ? (e.preventDefault(), e.stopPropagation()) : cancel()), true)
+  // 그래도 생긴 click은 여기서 끊는다 (Solid는 document에서 받으므로 전파만 막으면 된다)
+  el.addEventListener('click', (e) => armed && (e.preventDefault(), e.stopPropagation(), disarm()), true)
+  // 우리 타이머보다 contextmenu가 먼저 오면 타이머를 끄고 그쪽(onContextMenu)이 메뉴를 연다. 나중에 오는 건 guardMenu가 먹는다
+  el.addEventListener('contextmenu', cancel, true)
 }
 
 /**

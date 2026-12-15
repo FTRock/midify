@@ -20,6 +20,9 @@ export interface MenuItem {
 
 const [open, setOpen] = createSignal<{ items: MenuItem[]; rect: DOMRect; title?: string; anchor: HTMLElement } | null>(null)
 
+/** 메뉴가 떠 있는지 (좁은 화면에선 아래를 덮는 시트) */
+export const menuOpen = () => open() !== null
+
 export function openMenu(anchor: HTMLElement, items: MenuItem[], title?: string) {
   // 키보드로 연 메뉴는 닫히면 연 자리로 포커스를 돌려준다
   const back = (document.activeElement as HTMLElement | null) ?? anchor
@@ -106,7 +109,12 @@ export function MenuHost() {
         <div
           class={`inset-app z-[60] ${narrow() ? 'bg-black/50' : ''}`}
           onClick={() => close()}
-          onContextMenu={(e) => (e.preventDefault(), close())}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            // 안드로이드는 손가락으로 조금 길게 눌러도 이 이벤트가 온다: 항목을 길게 눌렀다고 시트가 닫히지 않게 (우클릭은 닫는다)
+            if (box?.contains(e.target) && (e as MouseEvent as PointerEvent).pointerType !== 'mouse') return
+            close()
+          }}
         >
           {/* 들고 나는 움직임은 감싸는 요소가(Reveal), 끌어 닫기(transform)는 안쪽 상자가 쥔다 */}
           <Reveal when={open()} fx={narrow() ? fx.sheet : fx.pop}>

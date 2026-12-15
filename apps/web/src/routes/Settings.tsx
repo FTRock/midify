@@ -147,7 +147,12 @@ export function SettingsPage() {
             onSubmit={(e) => {
               e.preventDefault()
               const n = name()?.trim()
-              if (n) void updateMe({ name: n }).then(() => setName(null))
+              if (!n) return
+              void updateMe({ name: n }).then((ok) => {
+                if (!ok) return // 적던 이름은 그대로 둔다
+                setName(null)
+                toast(`이름을 바꿨어요: ${n}`)
+              })
             }}
           >
             <input
