@@ -7,7 +7,7 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
-use crate::{config, flyout, log};
+use crate::{config, flyout, i18n, log};
 
 pub const MAIN: &str = "main";
 
@@ -21,6 +21,7 @@ fn init_script(app: &AppHandle) -> String {
         "version": config::version(app),
         "build": config::build(),
         "server": config::server(),
+        "lang": i18n::current().code(), // 켤 때의 언어 (연결 중 화면이 쓴다)
     });
     format!(
         r#"(function () {{

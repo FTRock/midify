@@ -377,6 +377,7 @@ svg.filled {
   gap: 6px;
   position: relative;
   font-size: 11px;
+  white-space: nowrap; /* 일본어 '取得できませんでした'는 칸(98px)보다 조금 길다 → 끝 글자만 다음 줄로 가지 않게 */
   color: rgba(255, 255, 255, 0.4);
 }
 .steps li::before {

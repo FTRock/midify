@@ -5,31 +5,37 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager};
 
 use crate::bridge::{run_in_page, Peek};
-use crate::{config, flyout, log, shell, updater};
+use crate::{config, flyout, i18n, log, shell, updater};
 
 pub const ID: &str = "main";
 
 pub struct Items {
     now: MenuItem<tauri::Wry>,
     toggle: MenuItem<tauri::Wry>,
-    update: MenuItem<tauri::Wry>,
-    native_media: CheckMenuItem<tauri::Wry>,
+    next: MenuItem<tauri::Wry>,
+    prev: MenuItem<tauri::Wry>,
+    open: MenuItem<tauri::Wry>,
     island: CheckMenuItem<tauri::Wry>,
+    update: MenuItem<tauri::Wry>,
+    help: Submenu<tauri::Wry>,
+    native_media: CheckMenuItem<tauri::Wry>,
+    logs: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
 }
 
 pub fn create(app: &AppHandle, native_media: bool, island_on: bool) -> tauri::Result<()> {
     let none = None::<&str>;
-    let now = MenuItem::with_id(app, "now", "재생 중인 곡 없음", false, none)?;
-    let toggle = MenuItem::with_id(app, "toggle", "재생", true, none)?;
-    let next = MenuItem::with_id(app, "next", "다음 곡", true, none)?;
-    let prev = MenuItem::with_id(app, "prev", "이전 곡", true, none)?;
-    let open = MenuItem::with_id(app, "open", "midify 열기", true, none)?;
-    let island = CheckMenuItem::with_id(app, "island", "화면 위 오버레이", true, island_on, none)?;
-    let update = MenuItem::with_id(app, "update", "업데이트 확인", updater::enabled(), none)?;
-    let native = CheckMenuItem::with_id(app, "native-media", "미디어 키를 앱이 직접 처리 (다시 켜면 적용)", true, native_media, none)?;
-    let logs = MenuItem::with_id(app, "logs", "로그 폴더 열기", true, none)?;
-    let help = Submenu::with_items(app, "문제 해결", true, &[&native, &logs])?;
-    let quit = MenuItem::with_id(app, "quit", "종료", true, none)?;
+    let now = MenuItem::with_id(app, "now", i18n::NOTHING_PLAYING.t(), false, none)?;
+    let toggle = MenuItem::with_id(app, "toggle", i18n::PLAY.t(), true, none)?;
+    let next = MenuItem::with_id(app, "next", i18n::NEXT.t(), true, none)?;
+    let prev = MenuItem::with_id(app, "prev", i18n::PREV.t(), true, none)?;
+    let open = MenuItem::with_id(app, "open", i18n::OPEN.t(), true, none)?;
+    let island = CheckMenuItem::with_id(app, "island", i18n::OVERLAY.t(), true, island_on, none)?;
+    let update = MenuItem::with_id(app, "update", i18n::UPDATE_CHECK.t(), updater::enabled(), none)?;
+    let native = CheckMenuItem::with_id(app, "native-media", i18n::NATIVE_MEDIA.t(), true, native_media, none)?;
+    let logs = MenuItem::with_id(app, "logs", i18n::OPEN_LOGS.t(), true, none)?;
+    let help = Submenu::with_items(app, i18n::TROUBLESHOOTING.t(), true, &[&native, &logs])?;
+    let quit = MenuItem::with_id(app, "quit", i18n::QUIT.t(), true, none)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -96,7 +102,7 @@ pub fn create(app: &AppHandle, native_media: bool, island_on: bool) -> tauri::Re
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(Items { now, toggle, update, native_media: native, island });
+    app.manage(Items { now, toggle, next, prev, open, island, update, help, native_media: native, logs, quit });
     Ok(())
 }
 
@@ -109,8 +115,22 @@ pub fn now_changed(app: &AppHandle, peek: &Peek) {
         let _ = t.set_tooltip(Some(tip.chars().take(120).collect::<String>()));
     }
     if let Some(items) = app.try_state::<Items>() {
-        let _ = items.now.set_text(line.unwrap_or_else(|| "재생 중인 곡 없음".into()).chars().take(60).collect::<String>());
-        let _ = items.toggle.set_text(if peek.paused { "재생" } else { "일시정지" });
+        let _ = items.now.set_text(line.unwrap_or_else(|| i18n::NOTHING_PLAYING.t().into()).chars().take(60).collect::<String>());
+        let _ = items.toggle.set_text(if peek.paused { i18n::PLAY.t() } else { i18n::PAUSE.t() });
+    }
+}
+
+/// 화면 언어가 바뀌었을 때: 늘 같은 글자들 (곡 줄·재생/일시정지는 now_changed, 업데이트 줄은 update_changed가 쓴다)
+pub fn lang_changed(app: &AppHandle) {
+    if let Some(items) = app.try_state::<Items>() {
+        let _ = items.next.set_text(i18n::NEXT.t());
+        let _ = items.prev.set_text(i18n::PREV.t());
+        let _ = items.open.set_text(i18n::OPEN.t());
+        let _ = items.island.set_text(i18n::OVERLAY.t());
+        let _ = items.help.set_text(i18n::TROUBLESHOOTING.t());
+        let _ = items.native_media.set_text(i18n::NATIVE_MEDIA.t());
+        let _ = items.logs.set_text(i18n::OPEN_LOGS.t());
+        let _ = items.quit.set_text(i18n::QUIT.t());
     }
 }
 

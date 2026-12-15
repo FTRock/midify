@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- 개발용: 화면 위 오버레이(ui/island.html)를 가짜 상태로 모양마다 보기 (앱에는 들어가지 않는다. 앱이 싣는 건 ui/ 뿐).
-     vite 개발 서버의 /@fs/<저장소>/windows/dev/island-preview.html 로 연다 -->
+     vite 개발 서버의 /@fs/<저장소>/windows/dev/island-preview.html 로 연다. 언어는 ?lang=ko · en · ja -->
 <style>
   body { margin: 0; padding: 24px; background: linear-gradient(135deg, #3b4a6b, #8a6d8f 60%, #d9a37a); font: 13px system-ui; color: #fff; }
   .case { margin: 0 0 28px; }
@@ -13,6 +13,7 @@
 </head>
 <body>
 <script>
+var LANG = new URLSearchParams(location.search).get('lang') || 'ko';
 var ART = 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/47/9c/af/479caf36-9941-3b8e-51f5-98e761463502/888272190403_Cover.jpg/600x600bb.jpg';
 function state(o) {
   return Object.assign({ hidden: false, item: { key: 6820428730, trackId: 2, title: 'NEON — 아주 긴 제목이 들어오면 말줄임표로 잘려야 한다', artist: 'A2O & A2O LITE', album: 'NEON', artworkUrl: ART, youtube: false },
@@ -34,7 +35,7 @@ fetch('../ui/island.html').then(function (r) { return r.text() }).then(function 
   var base = new URL('../ui/', location.href).href;
   CASES.forEach(function (c, n) {
     var mock = '<base href="' + base + '"><script>' +
-      'window.__calls=[];var L={};window.__TAURI__={core:{invoke:function(c,a){__calls.push([c,a]);return Promise.resolve(c==="mini_ready"?{now:' + JSON.stringify(c[3]) + ',island:{mode:"' + c[0] + '",alert:' + c[4] + '}}:null)}},' +
+      'window.__calls=[];var L={};window.__TAURI__={core:{invoke:function(c,a){__calls.push([c,a]);return Promise.resolve(c==="mini_ready"?{lang:"' + LANG + '",now:' + JSON.stringify(c[3]) + ',island:{mode:"' + c[0] + '",alert:' + c[4] + '}}:null)}},' +
       'event:{listen:function(n,f){L[n]=f;return Promise.resolve(function(){})}}};window.__emit=function(n,p){L[n]&&L[n]({payload:p})};<\/script>';
     var div = document.createElement('div');
     div.className = 'case';

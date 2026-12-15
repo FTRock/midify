@@ -11,6 +11,7 @@
 mod bridge;
 mod config;
 mod flyout;
+mod i18n;
 mod island;
 mod log;
 mod shell;
@@ -70,13 +71,16 @@ fn main() {
             let handle = app.handle().clone();
             log::init(config::local_dir(&handle).join("logs"));
             let prefs = config::load_prefs(&handle);
+            i18n::init(prefs.lang.as_deref()); // 창·트레이를 만들기 전에
             log!(
-                "start: midify {} build {} server {} native_media={} island={}",
+                "start: midify {} build {} server {} native_media={} island={} lang={}{}",
                 config::version(&handle),
                 config::build(),
                 config::server(),
                 prefs.native_media,
-                !prefs.island_off
+                !prefs.island_off,
+                i18n::current().code(),
+                if prefs.lang.is_some() { "" } else { " (시스템)" }
             );
             updater::manage(&handle);
             island::manage(&handle, !prefs.island_off);

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>midify</title>
@@ -9,12 +9,13 @@
   <body>
     <main>
       <div class="mark" aria-label="midify">midify<span>.</span></div>
-      <p id="msg" role="status">연결하는 중…</p>
+      <p id="msg" role="status"></p>
       <div class="actions">
-        <button id="retry" hidden>다시 시도</button>
-        <button id="offline" hidden>저장한 곡으로 열기</button>
+        <button id="retry" data-i18n="load.retry" hidden></button>
+        <button id="offline" data-i18n="load.saved" hidden></button>
       </div>
     </main>
+    <script src="i18n.js"></script>
     <script src="loader.js"></script>
   </body>
 </html>

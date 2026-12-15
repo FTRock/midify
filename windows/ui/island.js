@@ -3,6 +3,7 @@
 // 곡 정보는 서버에서 온 글자라 textContent로만 넣는다 (innerHTML 없음).
 ;(function () {
   var T = window.__TAURI__
+  var t = I18N.t
   var $ = function (id) {
     return document.getElementById(id)
   }
@@ -10,7 +11,7 @@
     return T.core.invoke('mini_command', { cmd: c, arg: arg === undefined ? null : arg }).catch(function () {})
   }
 
-  var STEPS = ['찾는 중', '받는 중', '변환 중', '재생']
+  var STEPS = ['island.finding', 'status.downloading', 'status.processing', 'play.play'] // 문구의 키 (i18n.js)
   var CHECK = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>' // 고정 문자열 (곡 정보 아님)
 
   var now = null // 웹이 보낸 상태 (lib/desktop.ts의 snapshot)
@@ -62,19 +63,20 @@
     setArt($('p-art'), url)
     setArt($('art'), url)
 
-    $('label').textContent = waiting ? '곡을 준비하는 중' : alert ? '지금 재생' : 'midify'
+    $('label').textContent = waiting ? t('play.preparing') : alert ? t('island.nowPlaying') : 'midify'
     $('title').textContent = it ? it.title : ''
     $('artist').textContent = it ? it.artist || '' : ''
 
     var like = $('like')
     like.setAttribute('aria-pressed', String(!!(now && now.liked)))
-    like.title = now && now.liked ? '좋아요 취소' : '좋아요'
+    like.title = now && now.liked ? t('track.unlike') : t('track.like')
 
     var paused = !now || now.paused
     $('ic-play').toggleAttribute('hidden', !paused)
     $('ic-pause').toggleAttribute('hidden', paused)
-    $('play').setAttribute('aria-label', paused ? '재생' : '일시정지')
-    $('play').title = paused ? '재생' : '일시정지'
+    var play = paused ? t('play.play') : t('play.pause')
+    $('play').setAttribute('aria-label', play)
+    $('play').title = play
     $('scrub').classList.toggle('off', !(it && now.duration > 0))
 
     renderSteps(waiting ? currentStatus() : null)
@@ -83,7 +85,7 @@
 
   // 찾는 중 → 받는 중 → 변환 중 → 재생. 못 가져왔으면 그 자리에 '못 가져옴'
   function renderSteps(status) {
-    var key = String(status)
+    var key = I18N.lang() + '|' + status
     if (key === stepsKey) return
     stepsKey = key
     var box = $('steps')
@@ -91,16 +93,16 @@
     if (status === null) return
     var cur = status === 'downloading' ? 1 : status === 'processing' ? 2 : status === 'ready' ? 3 : 0
     var failed = status === 'failed'
-    STEPS.forEach(function (label, i) {
+    STEPS.forEach(function (step, i) {
       var li = document.createElement('li')
       li.className = i < cur ? 'done' : i === cur ? (failed ? 'cur failed' : 'cur') : ''
       var dot = document.createElement('span')
       dot.className = 'dot'
       if (i < cur) dot.innerHTML = CHECK
       li.appendChild(dot)
-      var t = document.createElement('span')
-      t.textContent = failed && i === cur ? '못 가져옴' : label
-      li.appendChild(t)
+      var label = document.createElement('span')
+      label.textContent = t(failed && i === cur ? 'status.failed' : step)
+      li.appendChild(label)
       box.appendChild(li)
     })
   }
@@ -167,6 +169,7 @@
   addEventListener('contextmenu', function (e) { e.preventDefault() })
 
   T.core.invoke('mini_ready').then(function (r) {
+    I18N.set(r.lang)
     now = r.now || null
     nowAt = performance.now()
     var s = r.island || {}
@@ -178,6 +181,7 @@
   T.event.listen('now', function (e) {
     now = e.payload
     nowAt = performance.now()
+    I18N.set(now && now.lang)
     render()
   })
   T.event.listen('island', function (e) {

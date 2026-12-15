@@ -42,6 +42,10 @@ body {
   user-select: none;
   cursor: default;
 }
+/* Pretendard엔 가나만 있고 한자가 없다 → 일본어는 한 글꼴로 (섞이거나, 한자가 한국 글자 모양인 맑은 고딕으로 떨어지지 않게) */
+:lang(ja) body {
+  font-family: 'Yu Gothic UI', 'Meiryo', 'Pretendard Variable', 'Segoe UI', sans-serif;
+}
 button {
   font: inherit;
   color: inherit;

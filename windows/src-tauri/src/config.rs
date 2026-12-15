@@ -59,6 +59,9 @@ pub struct Prefs {
     pub close_hint_shown: bool,
     /// 화면 위 오버레이를 껐는지 (기본은 켜짐 — 없는 값은 false라 '끔'으로 적는다)
     pub island_off: bool,
+    /// 웹이 마지막으로 알려 준 화면 언어 'ko' · 'en' · 'ja' (i18n.rs). 아직 없으면 시스템 언어를 따른다.
+    /// 글자로 둔다: 모르는 값이 들어 있어도 이 파일의 다른 설정까지 잃지 않게
+    pub lang: Option<String>,
 }
 
 fn prefs_path(app: &AppHandle) -> PathBuf {

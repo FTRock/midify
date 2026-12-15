@@ -5,6 +5,7 @@
 ;(function () {
   var info = window.__MIDIFY_DESKTOP__ || {}
   var server = info.server
+  var t = I18N.t
   var msg = document.getElementById('msg')
   var retry = document.getElementById('retry')
   var offline = document.getElementById('offline')
@@ -22,24 +23,24 @@
   function go() {
     clearTimeout(timer)
     retry.hidden = true
-    msg.textContent = '연결하는 중…'
+    msg.textContent = t('load.connecting')
     var ctl = new AbortController()
-    var t = setTimeout(function () {
+    var timeout = setTimeout(function () {
       ctl.abort()
     }, 8000)
     // 다른 출처라 응답 내용은 못 읽지만(no-cors) 닿았는지는 안다
     fetch(server + '/api/health', { mode: 'no-cors', cache: 'no-store', signal: ctl.signal }).then(
       function () {
-        clearTimeout(t)
+        clearTimeout(timeout)
         try {
           localStorage.setItem(REACHED, server)
         } catch (e) {}
         location.replace(server + '/')
       },
       function () {
-        clearTimeout(t)
+        clearTimeout(timeout)
         tries++
-        msg.textContent = navigator.onLine ? '서버에 연결할 수 없어요. 잠시 후 다시 해 볼게요' : '인터넷에 연결되어 있지 않아요'
+        msg.textContent = navigator.onLine ? t('load.noServer') : t('load.offline')
         retry.hidden = false
         offline.hidden = !reached()
         timer = setTimeout(go, Math.min(30000, 2000 * tries))
@@ -53,5 +54,5 @@
   })
   addEventListener('online', go)
   if (server) go()
-  else msg.textContent = '서버 주소가 없어요'
+  else msg.textContent = t('load.noAddress')
 })()

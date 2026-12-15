@@ -15,6 +15,7 @@
   - 기본은 WebView2가 웹의 `navigator.mediaSession`을 SMTC로 넘기는 방식이다.
   - 안 되면 트레이 › 문제 해결 › '미디어 키를 앱이 직접 처리'를 켠다. 다음 실행부터 앱이 메인 창에 SMTC를 직접 붙이고, WebView2 쪽 미디어 세션은 끈다.
 - **서명된 자동 업데이트**: 맥 앱과 같은 키·방식이다 (`src-tauri/src/updater.rs`, `deploy/windows.sh`).
+- **언어** (한국어·영어·일본어): 웹 설정에서 고른 화면 언어를 트레이 메뉴·미니 플레이어·오버레이·연결 중 화면·업데이트 오류도 따른다. 웹이 상태와 같이 보내 주는 값(`lang`)을 `prefs.json`에 적어 두었다가 다음엔 웹이 뜨기 전부터 쓴다. 아직 받은 적이 없으면 Windows 표시 언어, 셋 중에 없으면 영어다.
 - **진단 로그**: `%LOCALAPPDATA%\dev.midify.windows\logs\midify.log` (트레이 › 문제 해결 › 로그 폴더 열기). 다음이 남는다:
   - 재생 상태: 곡·재생 상태가 바뀔 때, 그리고 재생 중이면 1분마다. 숨긴 창에서도 계속 도는지 보려고 남긴다.
   - SMTC 세션 목록: 어느 앱 이름으로 잡혔는지.
@@ -30,8 +31,11 @@ src-tauri/src/flyout.rs    미니 플레이어 창 (작업 표시줄이 어느 �
 src-tauri/src/island.rs    화면 위 오버레이: 펼치고 접는 판단(순수 계산, cargo test) + 창 다루기·마우스·전체 화면 감지(Windows 전용)
 src-tauri/src/tray.rs      트레이 아이콘·메뉴
 src-tauri/src/updater.rs   자동 업데이트
+src-tauri/src/i18n.rs      언어 정하기·기억하기 + 트레이·업데이트 문구
 src-tauri/src/smtc.rs      SMTC (Windows 전용): 세션 진단 + 직접 처리 모드
 ui/                        앱에 든 화면: index.html(연결 중) · mini.html(미니 플레이어) · island.html(오버레이) · 글꼴(Pretendard·Instrument Serif, OFL)
+ui/i18n.js                 앱에 든 화면의 문구 (세 언어를 나란히)
+dev/i18n.test.js           문구 검사: 빠진 언어·없는 키·안 쓰는 키·사전 밖에 남은 한국어 (bun run test)
 dev/mini-preview.html      개발용: 미니 플레이어를 가짜 상태로 브라우저에서 보기 (앱에는 안 들어감)
 dev/island-preview.html    개발용: 오버레이를 모양마다 가짜 상태로 보기
 ```
@@ -50,7 +54,9 @@ cd windows/src-tauri && MIDIFY_SERVER=http://localhost:5173 cargo run
 cd windows && PATH="/opt/homebrew/opt/llvm/bin:$PATH" bun run check
 ```
 
-위는 Windows 대상 타입 검사(cargo-xwin)다. 업데이트 서명 확인 테스트는 `cd windows/src-tauri && cargo test`로 돈다. 맥(CryptoKit)에서 만든 서명을 여기서 확인한다. 미니 플레이어·오버레이 모양은 웹 개발 서버를 켠 채 `http://localhost:5173/@fs/<저장소 경로>/windows/dev/mini-preview.html`(`island-preview.html`)에서 본다.
+위는 Windows 대상 타입 검사(cargo-xwin)다. 업데이트 서명 확인 테스트는 `cd windows/src-tauri && cargo test`로 돈다. 맥(CryptoKit)에서 만든 서명을 여기서 확인한다. 미니 플레이어·오버레이 모양은 웹 개발 서버를 켠 채 `http://localhost:5173/@fs/<저장소 경로>/windows/dev/mini-preview.html`(`island-preview.html`)에서 본다. 언어는 뒤에 `?lang=ko`·`en`·`ja`를 붙여 고른다.
+
+문구를 고치거나 더하면 세 언어를 같이 적고 `cd windows && bun run test`(화면)와 `cargo test`(트레이·업데이트)를 돌린다.
 
 배포는 `./deploy/windows.sh` (`--local`이면 서버에 올리지 않는다. 서버 주소·올릴 곳은 `deploy/local.env.example`).
 
@@ -105,4 +111,8 @@ cd windows && PATH="/opt/homebrew/opt/llvm/bin:$PATH" bun run check
     - 설정 화면의 'Windows 앱' 버전·빌드 번호가 바뀌었는지 본다 (미니 플레이어 아래 가운데에도 나온다).
     - 이번엔 SmartScreen을 다시 묻지 않아야 한다.
     - 웹 설정 화면에 '화면 위 오버레이' 스위치가 보이면 끄고 켜기도 해 본다 (웹이 새로 배포된 뒤에만 보인다).
-18. **끝나면**: 트레이 오른쪽 클릭 › 문제 해결 › '로그 폴더 열기'로 `midify.log`를 챙겨 둔다.
+18. **언어**: 웹 설정에서 언어를 영어·일본어로 바꿔 본다.
+    - 앱을 다시 켜지 않아도 트레이 오른쪽 클릭 메뉴, 미니 플레이어, 오버레이(곡을 준비하는 단계 포함)가 바로 그 언어로 바뀌는지.
+    - 종료했다 다시 켜면 '연결하는 중…' 화면부터 그 언어인지.
+    - 일본어에서 한자·가나가 한 글꼴로 고르게 보이는지, 잘리는 글자가 없는지 사진을 남긴다.
+19. **끝나면**: 트레이 오른쪽 클릭 › 문제 해결 › '로그 폴더 열기'로 `midify.log`를 챙겨 둔다.

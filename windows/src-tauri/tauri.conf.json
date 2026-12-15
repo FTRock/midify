@@ -19,7 +19,7 @@
     "targets": ["nsis"],
     "publisher": "midify",
     "shortDescription": "midify",
-    "longDescription": "친구들끼리 듣는 음악",
+    "longDescription": "Music streaming for you and your friends",
     "copyright": "midify",
     "category": "Music",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico", "icons/icon.png"],
@@ -27,7 +27,7 @@
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Korean"],
+        "languages": ["English", "Korean", "Japanese"],
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico"
       }

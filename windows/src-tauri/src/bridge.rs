@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use crate::{config, flyout, island, log, shell, tray, updater};
+use crate::{config, flyout, i18n, island, log, shell, tray, updater};
 
 #[derive(Deserialize, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -61,6 +61,8 @@ pub fn desktop_state(app: AppHandle, window: WebviewWindow, state: Value) -> Res
         return Err("forbidden".into());
     }
     let peek: Peek = serde_json::from_value(state.clone()).unwrap_or_default();
+    // 아래에서 쓰는 글자가 모두 새 언어로 나오게 맨 먼저. 작은 화면들은 'now'에 든 lang을 보고 스스로 바꾼다
+    let relabel = i18n::from_web(&app, state.get("lang").and_then(Value::as_str));
     let (changed, beat) = {
         let now = app.state::<NowState>();
         let mut now = now.0.lock().unwrap();
@@ -87,8 +89,14 @@ pub fn desktop_state(app: AppHandle, window: WebviewWindow, state: Value) -> Res
     let _ = app.emit_to(flyout::MINI, "now", &state);
     let _ = app.emit_to(island::ISLAND, "now", &state);
     island::on_now(&app, &peek);
-    if changed {
+    if relabel {
+        tray::lang_changed(&app);
+        updater::notify(&app); // 트레이의 업데이트 줄 + 미니 플레이어·웹 설정에 떠 있는 오류 문구
+    }
+    if changed || relabel {
         tray::now_changed(&app, &peek);
+    }
+    if changed {
         #[cfg(windows)]
         crate::smtc::on_state(&app, &peek, true);
     } else {
@@ -128,6 +136,7 @@ pub fn mini_ready(app: AppHandle, window: WebviewWindow) -> Result<Value, String
     let now = app.state::<NowState>().0.lock().unwrap().raw.clone();
     Ok(json!({
         "now": now,
+        "lang": i18n::current().code(),
         "update": updater::status(&app),
         "app": { "version": config::version(&app), "build": config::build() },
         "island": island::status(&app),

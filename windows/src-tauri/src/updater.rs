@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::i18n::{self, Lang, Text};
 use crate::{config, flyout, log, shell, tray};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -39,9 +40,32 @@ pub enum Phase {
     /// 받아서 확인까지 끝남: 끌 때 설치 (또는 지금 다시 시작)
     Ready { version: String },
     /// 새 버전이 있지만 여기선 스스로 못 바꾼다 → 설치 파일 받기
-    Manual { version: String, reason: String },
+    Manual { version: String },
     Installing,
-    Failed(String),
+    Failed(Fail),
+}
+
+/// 안 된 까닭. 글자로 만들어 두지 않고 보여 줄 때(status) 지금 언어로 만든다
+#[derive(Clone, PartialEq, Debug)]
+pub struct Fail {
+    text: Text,
+    /// {error} 자리에 들어갈, 시스템이 준 글자 (없으면 빈 글자)
+    error: String,
+}
+
+impl Fail {
+    fn with(text: Text, e: std::io::Error) -> Fail {
+        Fail { text, error: e.to_string() }
+    }
+    fn message(&self, lang: Lang) -> String {
+        self.text.fill(lang, "error", &self.error)
+    }
+}
+
+impl From<Text> for Fail {
+    fn from(text: Text) -> Fail {
+        Fail { text, error: String::new() }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -156,6 +180,7 @@ pub fn phase_name(app: &AppHandle) -> String {
 pub fn status(app: &AppHandle) -> Value {
     let phase = app.state::<Updater>().phase.lock().unwrap().clone();
     let current = json!({ "version": config::version(app), "build": config::build() });
+    let lang = i18n::current();
     let mut s = match phase {
         Phase::Disabled => json!({ "phase": "disabled", "current": current }),
         Phase::Idle => json!({ "phase": "idle", "current": current }),
@@ -163,9 +188,9 @@ pub fn status(app: &AppHandle) -> Value {
         Phase::UpToDate => json!({ "phase": "upToDate", "current": current }),
         Phase::Downloading(p) => json!({ "phase": "downloading", "progress": p, "current": current }),
         Phase::Ready { version } => json!({ "phase": "ready", "version": version, "current": current }),
-        Phase::Manual { version, reason } => json!({ "phase": "manual", "version": version, "message": reason, "current": current }),
+        Phase::Manual { version } => json!({ "phase": "manual", "version": version, "message": i18n::REINSTALL.of(lang), "current": current }),
         Phase::Installing => json!({ "phase": "installing", "current": current }),
-        Phase::Failed(m) => json!({ "phase": "failed", "message": m, "current": current }),
+        Phase::Failed(f) => json!({ "phase": "failed", "message": f.message(lang), "current": current }),
     };
     // 웹 설정 화면의 '화면 위 오버레이' 스위치도 같이 (있으면 그 줄을 보여 준다)
     s["island"] = json!(crate::island::enabled(app));
@@ -178,17 +203,26 @@ pub fn notify(app: &AppHandle) {
     if let Some(main) = app.get_webview_window(shell::MAIN) {
         let _ = main.eval(format!("window.__midifyDesktop&&window.__midifyDesktop.onUpdate&&window.__midifyDesktop.onUpdate({s})"));
     }
-    let (label, enabled) = match s["phase"].as_str().unwrap_or("") {
-        "disabled" => ("자동 업데이트 꺼짐 (개발 빌드)".to_string(), false),
-        "checking" => ("업데이트 확인 중…".into(), false),
-        "downloading" => (format!("새 버전 받는 중… {:.0}%", s["progress"].as_f64().unwrap_or(0.0) * 100.0), false),
-        "ready" => (format!("v{} 설치하고 다시 시작", s["version"].as_str().unwrap_or("")), true),
-        "manual" => (format!("새 버전 v{} — 설치 파일 받기", s["version"].as_str().unwrap_or("")), true),
-        "installing" => ("설치하는 중…".into(), false),
-        "upToDate" => ("최신 버전이에요 · 다시 확인".into(), true),
-        _ => ("업데이트 확인".into(), true),
-    };
+    let (label, enabled) = tray_label(&s, i18n::current());
     tray::update_changed(app, &label, enabled);
+}
+
+/// 트레이 메뉴의 업데이트 줄 (글자, 누를 수 있는지)
+fn tray_label(s: &Value, lang: Lang) -> (String, bool) {
+    let version = s["version"].as_str().unwrap_or("");
+    match s["phase"].as_str().unwrap_or("") {
+        "disabled" => (i18n::UPDATE_DISABLED.of(lang).into(), false),
+        "checking" => (i18n::UPDATE_CHECKING.of(lang).into(), false),
+        "downloading" => {
+            let percent = format!("{:.0}", s["progress"].as_f64().unwrap_or(0.0) * 100.0);
+            (i18n::UPDATE_DOWNLOADING.fill(lang, "percent", &percent), false)
+        }
+        "ready" => (i18n::UPDATE_READY.fill(lang, "version", version), true),
+        "manual" => (i18n::UPDATE_MANUAL.fill(lang, "version", version), true),
+        "installing" => (i18n::UPDATE_INSTALLING.of(lang).into(), false),
+        "upToDate" => (i18n::UPDATE_LATEST.of(lang).into(), true),
+        _ => (i18n::UPDATE_CHECK.of(lang).into(), true),
+    }
 }
 
 // MARK: - 시작
@@ -279,7 +313,7 @@ fn check(app: &AppHandle, user: bool) {
             set_phase(app, phase);
         }
         Err(e) => {
-            log!("update: 실패 — {e}");
+            log!("update: 실패 — {}", e.message(Lang::Ko));
             let _ = std::fs::remove_dir_all(dir(app));
             // 저절로 한 확인이 실패하면 조용히 (다음에 다시). 직접 누른 확인만 알린다
             set_phase(app, if user { Phase::Failed(e) } else { before });
@@ -288,31 +322,31 @@ fn check(app: &AppHandle, user: bool) {
     u.busy.store(false, Ordering::SeqCst);
 }
 
-fn run_check(app: &AppHandle) -> Result<Phase, String> {
+fn run_check(app: &AppHandle) -> Result<Phase, Fail> {
     let server = config::server_url();
     let agent = agent();
-    let info_url = server.join("api/app/windows").map_err(|e| e.to_string())?;
+    let info_url = server.join("api/app/windows").map_err(|_| i18n::BAD_ADDRESS)?;
     let mut res = agent.get(info_url.as_str()).call().map_err(|e| match e {
-        ureq::Error::StatusCode(404) => "아직 올린 Windows 앱이 없어요".to_string(),
-        _ => "서버에 닿지 못했어요".to_string(),
+        ureq::Error::StatusCode(404) => i18n::NO_APP_YET,
+        _ => i18n::NO_SERVER,
     })?;
-    let info: Info = serde_json::from_str(&res.body_mut().read_to_string().map_err(|_| "업데이트 정보를 받지 못했어요")?)
-        .map_err(|_| "업데이트 정보를 읽지 못했어요")?;
+    let info: Info = serde_json::from_str(&res.body_mut().read_to_string().map_err(|_| i18n::NO_INFO)?)
+        .map_err(|_| i18n::BAD_INFO)?;
     let same_server = |u: &str| server.join(u).ok().filter(|u| config::same_origin(u, &server));
     *app.state::<Updater>().download.lock().unwrap() = same_server(&info.url).map(|u| u.to_string());
 
     let Some(build) = info.build.filter(|b| *b > config::build()) else {
         return Ok(Phase::UpToDate);
     };
-    let version = info.version.unwrap_or_else(|| "새 버전".into());
+    let version = info.version.unwrap_or_else(|| build.to_string()); // 버전 글자를 안 주면 빌드 번호로 (언어와 상관없게)
     let Some(update) = info.update else {
-        return Ok(Phase::Manual { version, reason: "설치 파일을 받아 다시 설치해 주세요".into() });
+        return Ok(Phase::Manual { version });
     };
     // 받기 전에 서명부터 (가짜 정보면 받지도 않는다)
     if !signed(build, &update.sha256, &update.signature) {
-        return Err("서명이 맞지 않는 업데이트라 설치하지 않았어요".into());
+        return Err(i18n::BAD_SIGNATURE.into());
     }
-    let url = same_server(&update.url).ok_or("업데이트 주소가 이상해요")?;
+    let url = same_server(&update.url).ok_or(i18n::BAD_ADDRESS)?;
 
     let dir = dir(app);
     // 같은 빌드를 이미 받아 뒀으면 다시 받지 않는다
@@ -323,24 +357,24 @@ fn run_check(app: &AppHandle) -> Result<Phase, String> {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("업데이트 폴더를 만들지 못했어요: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| Fail::with(i18n::NO_FOLDER, e))?;
 
     set_phase(app, Phase::Downloading(0.0));
     let file = format!("midify-{build}-setup.exe");
     let part = dir.join(format!("{file}.part"));
-    let mut res = agent.get(url.as_str()).call().map_err(|_| "새 버전을 받지 못했어요")?;
+    let mut res = agent.get(url.as_str()).call().map_err(|_| i18n::NO_DOWNLOAD)?;
     let mut reader = res.body_mut().with_config().limit(update.size + 1).reader();
-    let mut out = File::create(&part).map_err(|e| format!("파일을 쓰지 못했어요: {e}"))?;
+    let mut out = File::create(&part).map_err(|e| Fail::with(i18n::NO_WRITE, e))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     let mut got = 0u64;
     let mut shown = 0.0;
     loop {
-        let n = reader.read(&mut buf).map_err(|_| "받는 중에 끊겼어요. 잠시 후 다시 해 주세요")?;
+        let n = reader.read(&mut buf).map_err(|_| i18n::CUT_OFF)?;
         if n == 0 {
             break;
         }
-        out.write_all(&buf[..n]).map_err(|e| format!("파일을 쓰지 못했어요: {e}"))?;
+        out.write_all(&buf[..n]).map_err(|e| Fail::with(i18n::NO_WRITE, e))?;
         hasher.update(&buf[..n]);
         got += n as u64;
         let p = got as f64 / update.size.max(1) as f64;
@@ -352,9 +386,9 @@ fn run_check(app: &AppHandle) -> Result<Phase, String> {
     out.flush().ok();
     drop(out);
     if got != update.size || hex(&hasher.finalize()) != update.sha256.to_lowercase() {
-        return Err("받은 파일이 손상됐어요. 잠시 후 다시 해 주세요".into());
+        return Err(i18n::DAMAGED.into());
     }
-    std::fs::rename(&part, dir.join(&file)).map_err(|e| format!("파일을 옮기지 못했어요: {e}"))?;
+    std::fs::rename(&part, dir.join(&file)).map_err(|e| Fail::with(i18n::NO_MOVE, e))?;
     let staged = Staged { build, version: version.clone(), sha256: update.sha256.to_lowercase(), signature: update.signature, file, attempts: 0 };
     write_staged(&dir, &staged);
     *app.state::<Updater>().staged.lock().unwrap() = Some(staged);
@@ -416,7 +450,7 @@ pub fn install_now(app: &AppHandle) {
         Ok(()) => crate::quit(app),
         Err(e) => {
             log!("update: 설치 실행 실패 — {e}");
-            set_phase(app, Phase::Failed(format!("설치하지 못했어요: {e}")));
+            set_phase(app, Phase::Failed(Fail::with(i18n::NO_INSTALL, e)));
         }
     }
 }
@@ -445,6 +479,26 @@ mod tests {
     const KEY: &str = include_str!("../tests/sign-key.txt");
     const SIG: &str = include_str!("../tests/sign-windows.txt");
     const SHA: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+    #[test]
+    fn failure_follows_the_language() {
+        let e = || std::io::Error::other("os error 5");
+        let f = Fail::with(i18n::NO_WRITE, e());
+        assert_eq!(f.message(Lang::Ko), "파일을 쓰지 못했어요: os error 5");
+        assert_eq!(f.message(Lang::En), "Couldn't write the file: os error 5");
+        assert_eq!(f.message(Lang::Ja), "ファイルを書き込めませんでした: os error 5");
+        assert_eq!(Fail::from(i18n::NO_SERVER).message(Lang::Ko), "서버에 닿지 못했어요");
+    }
+
+    #[test]
+    fn tray_line_fills_version_and_percent() {
+        let s = json!({ "phase": "downloading", "progress": 0.424 });
+        assert_eq!(tray_label(&s, Lang::Ko), ("새 버전 받는 중… 42%".into(), false));
+        assert_eq!(tray_label(&s, Lang::En), ("Downloading the new version… 42%".into(), false));
+        let s = json!({ "phase": "ready", "version": "0.2.2" });
+        assert_eq!(tray_label(&s, Lang::Ko), ("v0.2.2 설치하고 다시 시작".into(), true));
+        assert_eq!(tray_label(&s, Lang::Ja), ("v0.2.2 をインストールして再起動".into(), true));
+    }
 
     #[test]
     fn verifies_mac_signature() {

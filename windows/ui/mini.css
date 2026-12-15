@@ -348,12 +348,15 @@ svg.filled {
 .update-ic {
   color: var(--accent);
 }
+/* 실패 까닭은 길 수 있다 (언어마다 다르고 시스템 오류가 뒤에 붙는다) → 세 줄까지 */
 .update #update-text {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 footer {
   display: flex;
@@ -362,6 +365,7 @@ footer {
   font-size: 12px;
 }
 .link {
+  flex: none;
   color: var(--accent);
   font-size: 12px;
 }

@@ -3,6 +3,7 @@
 // 곡 정보는 서버에서 온 글자라 textContent로만 넣는다 (innerHTML 없음).
 ;(function () {
   var T = window.__TAURI__
+  var t = I18N.t
   var $ = function (id) {
     return document.getElementById(id)
   }
@@ -13,8 +14,9 @@
     return invoke('mini_command', { cmd: c, arg: arg === undefined ? null : arg }).catch(function () {})
   }
 
-  var STATUS = { pending: '대기 중', matching: '음원 찾는 중', downloading: '받는 중', processing: '변환 중', failed: '못 가져옴' }
-  var REPEAT = { off: '반복', all: '전체 반복', one: '한 곡 반복' }
+  // 문구의 키 (i18n.js)
+  var STATUS = { pending: 'status.pending', matching: 'status.matching', downloading: 'status.downloading', processing: 'status.processing', failed: 'status.failed' }
+  var REPEAT = { off: 'play.repeat', all: 'play.repeatAllOn', one: 'play.repeatOneOn' }
 
   var now = null // 웹이 보낸 상태 (lib/desktop.ts의 snapshot)
   var nowAt = 0 // 받은 시각: 재생 중이면 그사이 흐른 만큼 진행 막대를 앞으로
@@ -38,13 +40,13 @@
 
   function render() {
     var it = now && now.item
-    $('title').textContent = it ? it.title : '재생 중인 곡 없음'
+    $('title').textContent = it ? it.title : t('play.nothing')
     var sub = $('sub')
     sub.className = 'sub'
     sub.textContent = ''
     if (now && now.waiting) {
       sub.className = 'sub waiting'
-      sub.textContent = '곡을 준비하는 중'
+      sub.textContent = t('play.preparing')
     } else if (it) {
       if (it.youtube) {
         var b = document.createElement('span')
@@ -54,7 +56,7 @@
       }
       sub.appendChild(document.createTextNode(it.artist || ''))
     } else {
-      sub.textContent = '창을 열어 곡을 골라 보세요'
+      sub.textContent = t('mini.pick')
     }
 
     var art = $('art')
@@ -70,13 +72,13 @@
     var like = $('like')
     like.hidden = !it
     like.setAttribute('aria-pressed', String(!!(now && now.liked)))
-    like.title = now && now.liked ? '좋아요 취소' : '좋아요'
+    like.title = now && now.liked ? t('track.unlike') : t('track.like')
 
     var paused = !now || now.paused
     // SVG 요소엔 .hidden 속성이 없다 → 속성으로
     $('ic-play').toggleAttribute('hidden', !paused)
     $('ic-pause').toggleAttribute('hidden', paused)
-    $('play').setAttribute('aria-label', paused ? '재생' : '일시정지')
+    $('play').setAttribute('aria-label', paused ? t('play.play') : t('play.pause'))
     $('play').classList.toggle('busy', !!(now && !now.paused && (now.buffering || now.waiting)))
     var hasQueue = !!(now && now.queue && now.queue.items.length)
     $('play').disabled = !hasQueue && !it
@@ -85,12 +87,12 @@
 
     var sh = $('shuffle')
     sh.setAttribute('aria-pressed', String(!!(now && now.shuffle)))
-    sh.title = now && now.shuffle ? '셔플 끄기 (원래 순서로)' : '셔플'
+    sh.title = now && now.shuffle ? t('play.shuffleOff') : t('play.shuffle')
     sh.disabled = !hasQueue
     var rp = (now && now.repeat) || 'off'
     var re = $('repeat')
     re.setAttribute('aria-pressed', String(rp !== 'off'))
-    re.title = REPEAT[rp] + (rp === 'off' ? '' : ' 중')
+    re.title = t(REPEAT[rp] || REPEAT.off)
     $('repeat-one').toggleAttribute('hidden', rp !== 'one')
     re.disabled = !now
 
@@ -121,7 +123,7 @@
 
   function renderQueue() {
     var q = (now && now.queue) || { current: -1, items: [] }
-    var key = q.current + '|' + q.items.map(function (i) { return i.index + ':' + i.trackId + ':' + i.status }).join(',')
+    var key = I18N.lang() + '|' + !now + '|' + q.current + '|' + q.items.map(function (i) { return i.index + ':' + i.trackId + ':' + i.status }).join(',')
     if (key === queueKey) return
     queueKey = key
     var box = $('queue')
@@ -129,30 +131,30 @@
     if (!q.items.length) {
       var e = document.createElement('div')
       e.className = 'empty'
-      e.textContent = now ? '큐가 비어 있어요 — 창에서 곡을 골라보세요' : '창을 열어 로그인하거나 곡을 골라보세요'
+      e.textContent = now ? t('queue.empty') : t('queue.notReady')
       box.appendChild(e)
       return
     }
     q.items.forEach(function (i) {
       var row = document.createElement('button')
       row.className = 'row' + (i.index === q.current ? ' current' : i.index < q.current ? ' played' : '')
-      var t = document.createElement('span')
-      t.className = 't'
-      t.textContent = i.title
+      var name = document.createElement('span')
+      name.className = 't'
+      name.textContent = i.title
       if (i.artist) {
         var a = document.createElement('span')
         a.className = 'a'
         a.textContent = ' · ' + i.artist
-        t.appendChild(a)
+        name.appendChild(a)
       }
-      row.appendChild(t)
+      row.appendChild(name)
       if (i.status && i.status !== 'ready') {
         var s = document.createElement('span')
         s.className = 'status' + (i.status === 'failed' ? ' failed' : '')
-        s.textContent = STATUS[i.status] || i.status
+        s.textContent = STATUS[i.status] ? t(STATUS[i.status]) : i.status
         row.appendChild(s)
       }
-      row.title = i.status === 'failed' ? '다시 가져오기' : '이 곡 재생'
+      row.title = i.status === 'failed' ? t('queue.refetch') : t('queue.playThis')
       row.addEventListener('click', function () {
         if (i.status === 'failed') cmd('retry', i.trackId)
         else cmd('jump', i.index)
@@ -176,26 +178,26 @@
     btn.onclick = null
     switch (u.phase) {
       case 'ready':
-        text.textContent = '새 버전 v' + u.version + ' 준비됨'
-        btn.textContent = '다시 시작해 업데이트'
+        text.textContent = t('update.ready', { version: u.version })
+        btn.textContent = t('update.restart')
         btn.onclick = function () { cmd('install') }
         break
       case 'manual':
-        text.textContent = '새 버전 v' + u.version
-        btn.textContent = '설치 파일 받기'
+        text.textContent = t('update.manual', { version: u.version })
+        btn.textContent = t('update.download')
         btn.onclick = function () { cmd('download') }
         break
       case 'downloading':
-        text.textContent = '새 버전 받는 중 ' + Math.round((u.progress || 0) * 100) + '%'
+        text.textContent = t('update.downloading', { percent: Math.round((u.progress || 0) * 100) })
         btn.hidden = true
         break
       case 'installing':
-        text.textContent = '설치하는 중…'
+        text.textContent = t('update.installing')
         btn.hidden = true
         break
       case 'failed':
-        text.textContent = u.message || '업데이트하지 못했어요'
-        btn.textContent = '다시 확인'
+        text.textContent = u.message || t('update.failed')
+        btn.textContent = t('update.checkAgain')
         btn.onclick = function () { cmd('check') }
         break
       default:
@@ -261,6 +263,7 @@
 
   function refresh() {
     return invoke('mini_ready').then(function (r) {
+      I18N.set(r.lang)
       now = r.now || null
       nowAt = performance.now()
       update = r.update || null
@@ -274,6 +277,7 @@
   T.event.listen('now', function (e) {
     now = e.payload
     nowAt = performance.now()
+    if (I18N.set(now && now.lang)) renderUpdate()
     render()
   })
   T.event.listen('update', function (e) {
@@ -284,5 +288,6 @@
     $('hint').hidden = !e.payload
     refresh().then(scrollToCurrent)
   })
+  render()
   refresh()
 })()
