@@ -37,6 +37,33 @@ bun run dev    # 서버 :3000 + 웹 :5173
 
 http://localhost:5173 을 열면 로그인 없이 `local` 사용자로 들어간다 (설정에서 사용자를 바꿔 여러 명을 흉내 낼 수 있다). 처음 트는 곡은 서버가 받아서 변환하는 몇 초가 걸리고, 그다음부터는 바로 나온다.
 
+## Linux 실행 파일 / Debian 패키지
+
+서버와 웹 플레이어, DB 마이그레이션, Bun, PostgreSQL을 실행 파일 하나에 담는다. 실행할 컴퓨터에 Bun·Node.js·PostgreSQL을 따로 설치할 필요가 없다. **설치만 `sudo`로 하고, 관리자 생성과 서버 실행은 같은 일반 사용자로** 한다.
+
+```bash
+# Debian/Ubuntu 계열 (amd64 예시)
+sudo apt install ./dist/midify_0.1.0_amd64.deb
+midify admin       # 첫 관리자(admin) 생성. 다시 실행하면 비밀번호가 바뀐다
+midify             # http://127.0.0.1:3000 에서 로그인
+```
+
+- 설치 없이 쓰려면 `dist/midify`만 복사하고 `./midify admin`, `./midify`로 실행한다. 필요하면 `chmod +x ./midify`.
+- 패키지 설치 후 백그라운드 실행은 `midify` 대신 `systemctl --user daemon-reload` 후 `systemctl --user enable --now midify.service`. 로그는 `journalctl --user -u midify -f`.
+- 항상 로그인이 필요한 운영 모드다. 기본 데이터 위치는 `~/.local/share/midify/` (`XDG_DATA_HOME` 기준)로, 소스 실행 시의 `data/`와 별개다. 내장 DB는 `pg/` 아래의 사용자 전용 소켓만 쓰고 TCP 포트를 열지 않는다. 첫 실행 때 PostgreSQL 실행 파일을 `~/.cache/midify/`에 푼다.
+- 현재 디렉터리의 `.env`는 읽지 않는다. 포트는 `PORT=3100 midify`처럼 바꾼다. 기존 PostgreSQL을 쓰려면 `midify admin`과 `midify` **양쪽에 같은 `DATABASE_URL`**을 설정한다. 기존 음원 경로는 `MEDIA_DIR`로 지정한다.
+
+### 직접 빌드하기
+
+빌드할 Linux 환경(x86_64 또는 arm64)에 Bun 1.4.5, Node.js 22.12 이상, GNU tar, gzip이 필요하다. `.deb`를 만들 때만 `dpkg`가 추가로 필요하다.
+
+```bash
+bun install --frozen-lockfile
+bun run package:deb   # dist/midify + dist/midify_0.1.0_<아키텍처>.deb
+# 실행 파일만 만들 때: bun run build:linux
+# 패키지 버전 변경: DEB_VERSION=0.1.1 bun run package:deb
+```
+
 ## 내 서버로 운영하기
 
 항상 켜 둘 컴퓨터 한 대와 밖에서 들어올 HTTPS 주소가 필요하다. 아래는 Cloudflare Tunnel 예시다 (공유기 포트를 열지 않아도 된다).
