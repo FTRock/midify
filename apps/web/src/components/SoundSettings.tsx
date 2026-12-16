@@ -111,7 +111,7 @@ export function SoundSettings(p: { row: string }) {
                   <span class="text-xs tabular-nums text-dim">{fmtDb(sound.eq.gains[i()] ?? 0)}</span>
                   <input
                     type="range"
-                    class="h-32 w-8 accent-[var(--color-accent-strong)]"
+                    class="eq h-32 w-8 accent-[var(--color-accent-strong)]"
                     style={{ 'writing-mode': 'vertical-lr', direction: 'rtl' }}
                     min={-EQ_MAX_DB}
                     max={EQ_MAX_DB}

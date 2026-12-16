@@ -399,6 +399,8 @@ describe('모든 경로', () => {
       'GET /api/download/mac-update',
       'GET /api/app/windows',
       'GET /api/download/windows',
+      'GET /api/app/linux',
+      'GET /api/download/linux',
     ])
     const holes: string[] = []
     let checked = 0
