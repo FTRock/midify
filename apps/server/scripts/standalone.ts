@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import postgres from 'postgres'
 
 const data = resolve(Bun.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'midify')
 const cache = resolve(Bun.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'midify')
@@ -25,7 +26,7 @@ async function postgresBin() {
   return join(dir, 'bin')
 }
 
-async function localDatabase() {
+async function localDatabase(serve: boolean) {
   if (process.getuid?.() === 0) throw new Error('내장 PostgreSQL은 sudo 없이 일반 사용자로 실행하세요.')
   const bin = await postgresBin()
   const dir = join(data, 'pg')
@@ -42,10 +43,17 @@ async function localDatabase() {
       '--set=unix_socket_directories=.', '--set=port=5432', '--set=log_min_messages=warning',
     )
   }
-  Bun.env.DATABASE_URL = `postgres://midify@${encodeURIComponent(dir)}:5432/postgres?sslmode=disable`
-  // 실행 중인 서버에 대해 admin을 호출해도 그 서버의 DB를 종료하지 않는다.
-  if (Bun.spawnSync([join(bin, 'pg_ctl'), 'status', '-D', dir]).success) return
-  run('pg_ctl', 'start', '-s', '-w', '-D', dir)
+  const url = `postgres://midify@${encodeURIComponent(dir)}:5432/postgres?sslmode=disable`
+  Bun.env.DATABASE_URL = url
+  const running = Bun.spawnSync([join(bin, 'pg_ctl'), 'status', '-D', dir]).success
+  if (!running) run('pg_ctl', 'start', '-s', '-w', '-D', dir)
+  if (serve) {
+    // 한 데이터로 서버는 하나만 (포트가 같아도 둘 다 떠 버린다: Elysia는 reusePort). 잠금은 이 연결이 끊기면 풀린다 → 강제 종료돼도 남지 않는다.
+    const pg = postgres(url, { max: 1, max_lifetime: null, onnotice: () => {} })
+    const [lock] = await pg`select pg_try_advisory_lock(hashtext('midify-serve')) as ok`
+    if (!lock?.ok) throw new Error('midify가 이미 실행 중이에요. 먼저 실행한 것을 끄고 다시 시작하세요.')
+  } else if (running) return // 실행 중인 서버에 대해 admin을 호출해도 그 서버의 DB를 종료하지 않는다.
+  // 잠금을 잡은 서버는 앞서 강제 종료된 서버가 남긴 postgres도 이어받아 같이 끈다.
   process.once('exit', () => run('pg_ctl', 'stop', '-s', '-w', '-m', 'fast', '-D', dir))
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => process.exit(0))
 }
@@ -71,7 +79,7 @@ process.umask(0o077)
 Bun.env.NODE_ENV = 'production'
 Bun.env.MEDIA_DIR ||= join(data, 'media')
 try {
-  if (!Bun.env.DATABASE_URL) await localDatabase()
+  if (!Bun.env.DATABASE_URL) await localDatabase(command === 'serve')
   if (command === 'admin') await import('./admin.ts')
   else await import('../src/main.ts')
 } catch (error) {
