@@ -644,6 +644,7 @@ export const MESSAGES = {
 
   // ---------------------------------------------------------------- 소리
   'sound.noSafari': s('Safari·iPhone에선 못 써요', "Doesn't work on Safari or iPhone", 'Safari・iPhoneでは使えません'),
+  'sound.noLinux': s('Linux 앱에선 못 써요', "Doesn't work in the Linux app", 'Linuxアプリでは使えません'),
   'sound.normalize': s('음량 평준화', 'Volume leveling', '音量の均一化'),
   'sound.normalizeSub': s('곡마다 소리 크기를 맞춰요. 유난히 큰 곡을 줄여요', 'Evens out loudness between songs by turning down the loud ones', '曲ごとの音量をそろえます。特に大きい曲を下げます'),
   'sound.normalizeNo': s(

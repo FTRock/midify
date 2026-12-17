@@ -66,7 +66,7 @@ export function isLinuxDesktop() {
   return /^Linux (x86_64|amd64)/i.test(navigator.platform) && !/Android|CrOS/i.test(navigator.userAgent) && /X11|Wayland/i.test(navigator.userAgent)
 }
 
-/** WebKitGTK (Linux 앱의 웹뷰 · GNOME 웹): 선택칸·세로 막대를 GTK 모양으로 그려 어두운 화면에서 깨진다 → styles.css가 따로 그린다 */
+/** WebKitGTK (Linux 앱의 웹뷰 · GNOME 웹): 선택칸을 GTK 모양으로 그려 글자가 안 보이고(styles.css가 따로 그린다), 소리를 Web Audio에 물리면 멈춘다(player/fx.ts) */
 export function isWebKitGTK() {
   const ua = navigator.userAgent
   return /X11|Wayland/.test(ua) && /AppleWebKit\//.test(ua) && !/Chrome|Chromium/.test(ua)
